@@ -2,6 +2,11 @@ namespace InventorySystem.Models
 {
     public class DashboardViewModel
     {
+        // Sections this person may see; the page draws only these.
+        public HashSet<string> Sections { get; set; } = [];
+        public bool Show(string code) => Sections.Contains(code);
+        public List<InventorySystem.Core.Services.DashboardSections.QuickLink> QuickLinks { get; set; } = [];
+
         // ── Stat Cards ────────────────────────────────────────────────────────
         public decimal TodaySales { get; set; }
         public decimal YesterdaySales { get; set; }

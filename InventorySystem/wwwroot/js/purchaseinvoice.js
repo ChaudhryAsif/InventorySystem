@@ -748,3 +748,19 @@ document.addEventListener('keydown', function (e) {
         }
     }
 });
+
+
+// Create item from inside the picker (see item-quick-create.js).
+(function(){
+    const go=()=>ItemQuickCreate.attach({
+        modal:'#itemModal',bar:'.item-search-filters',input:'#itemSearchInput',empty:'#itemEmptyState',
+        // The supplier here is an item group, so the new item is created in it.
+        context:()=>({groupId:ItemQuickCreate.groupIdFrom(document.getElementById('hftxtSupplierId').value),lockGroup:true}),
+        onCreated:async item=>{
+            document.getElementById('itemSearchInput').value='';document.getElementById('itemNameFilter').value='';loadItems();
+            await ItemQuickCreate.waitFor(()=>allItems.some(i=>String(i.itemID)===String(item.itemId)));
+            const found=allItems.find(i=>String(i.itemID)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
+        }});
+    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
+})();

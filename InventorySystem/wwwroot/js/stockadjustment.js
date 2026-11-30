@@ -341,3 +341,15 @@ async function resetForm() {
         loadNextAdjustmentNo();
     }
 }
+
+// Create item from inside the picker (see item-quick-create.js).
+(function(){
+    const go=()=>ItemQuickCreate.attach({
+        modal:'#itemModal',bar:'.item-search-filters',input:'#itemSearch',
+        context:()=>({}),
+        onCreated:async item=>{
+            document.getElementById('itemSearch').value='';document.getElementById('categoryFilter').value='';
+            await searchItems();await selectItem(item.itemId);
+        }});
+    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
+})();

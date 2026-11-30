@@ -70,9 +70,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     button.onclick=()=>{if(isItem&&String(option.groupId)!==selectedGroupId){close();return;}input.value=option.name;input.setCustomValidity('');input.removeAttribute('aria-invalid');onSelect?.(option);input.dispatchEvent(new Event('change',{bubbles:true}));close();input.focus();};list.append(button);
                 }
                 if(!list.children.length)list.textContent=isItem?'No matching items in the selected group.':'No matches. You can enter a value manually.';
+                if(isItem&&window.ItemQuickCreate?.can()){const create=document.createElement('button');create.type='button';create.className='gp-option iqc-create';create.setAttribute('role','option');create.textContent=input.value.trim()?'+ Create item "'+input.value.trim()+'"':'+ Create a new item';create.onclick=createItem;list.append(create);}
                 if(!data.hasMore&&document.activeElement===more)input.focus();
                 more.hidden=!data.hasMore;more.disabled=false;lookupBusy=false;
             }catch(e){if(current!==version)return;lookupBusy=false;more.disabled=false;if(append)lookupPage--;else list.textContent='';const message=document.createElement('p');message.className='gp-help';message.textContent=e.message+(isItem?' Reopen to retry.':' Reopen to retry, or enter a value manually.');list.append(message);}
+        }
+        // Creates an item in the selected group without leaving the pass, then picks it like any other match.
+        async function createItem(){
+            const typed=input.value.trim();close();
+            const item=await ItemQuickCreate.open({name:typed,groupId:Number(selectedGroupId)||null,lockGroup:true});
+            if(!item){input.focus();return;}
+            const option={itemId:item.itemId,groupId:item.groupId,name:item.name,type:item.type,unit:item.unit,salePrice:item.salePrice,purchasePrice:null,packingType:null,packingQuantity:null,detail:item.groupName};
+            input.value=option.name;input.setCustomValidity('');input.removeAttribute('aria-invalid');onSelect?.(option);input.dispatchEvent(new Event('change',{bubbles:true}));input.focus();
         }
         toggle.onclick=()=>{if(panel.hidden){search();input.focus();}else close();};
         input.addEventListener('input',()=>{version++;clearTimeout(timer);more.hidden=true;list.textContent='Searching…';timer=setTimeout(()=>search(),220);});

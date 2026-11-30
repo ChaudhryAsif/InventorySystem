@@ -48,6 +48,7 @@
                     {
                         <div class="acc-actions">
                             <a asp-action="ManageRolePermissions" asp-route-id="@role.Id" class="admin-btn admin-btn-primary">🔐 Permissions</a>
+                            <a asp-action="RoleDashboard" asp-route-id="@role.Id" class="admin-btn admin-btn-primary">📊 Dashboard</a>
                             <a asp-action="EditRole" asp-route-id="@role.Id" class="admin-btn admin-btn-primary">✏️ Edit</a>
                             <form asp-action="DuplicateRole" asp-route-id="@role.Id" method="post">@Html.AntiForgeryToken()<button type="submit" class="admin-btn admin-btn-primary">📄 Copy</button></form>
                             @if (!row.IsSystem)

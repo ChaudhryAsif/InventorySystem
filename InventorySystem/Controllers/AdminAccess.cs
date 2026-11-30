@@ -244,6 +244,53 @@ public partial class AdminController
         return RedirectToAction(nameof(Roles));
     }
 
+    // ── DASHBOARD SECTIONS PER ROLE ──────────────────────────────────────────
+    public sealed class RoleDashboardPage { public Role Role { get; set; } = null!; public bool Configured { get; set; } public HashSet<string> Selected { get; set; } = []; public bool IsAdminDefault { get; set; } public int Users { get; set; } }
+
+    [HttpGet("Roles/{id:int}/Dashboard")]
+    public async Task<IActionResult> RoleDashboard(int id)
+    {
+        var check = SuperAdminOnly(); if (check != null) return check;
+        var role = await _context.Roles.FindAsync(id); if (role == null) return NotFound();
+        if (IsSuperAdminRole(role)) { TempData["Error"] = "SuperAdmin always sees the full dashboard. There is nothing to choose."; return RedirectToAction(nameof(Roles)); }
+        var saved = await _context.RoleDashboardSections.Where(s => s.RoleId == id).Select(s => s.SectionCode).ToListAsync();
+        var configured = saved.Count > 0;
+        var isAdmin = role.Name.Equals("Admin", StringComparison.OrdinalIgnoreCase);
+        // A role never set up: Admin shows the full dashboard, every other role shows the simple page.
+        var selected = configured ? saved.Where(DashboardSections.Codes.Contains).ToHashSet() : isAdmin ? new HashSet<string>(DashboardSections.Codes) : [];
+        return View(new RoleDashboardPage { Role = role, Configured = configured, Selected = selected, IsAdminDefault = isAdmin, Users = await _context.UserRoles.CountAsync(u => u.RoleId == id) });
+    }
+
+    [HttpPost("Roles/{id:int}/Dashboard")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveRoleDashboard(int id, [FromForm] List<string> sections)
+    {
+        var check = SuperAdminOnly(); if (check != null) return check;
+        var role = await _context.Roles.FindAsync(id); if (role == null) return NotFound();
+        if (IsSuperAdminRole(role)) { TempData["Error"] = "SuperAdmin always sees the full dashboard and cannot be changed."; return RedirectToAction(nameof(Roles)); }
+        var wanted = (sections ?? []).Where(DashboardSections.Codes.Contains).Distinct().ToList();
+        var before = await _context.RoleDashboardSections.Where(s => s.RoleId == id).ToListAsync();
+        var beforeCodes = before.Where(s => s.SectionCode != DashboardSections.ConfiguredMarker).Select(s => s.SectionCode).ToHashSet();
+        var added = wanted.Where(c => !beforeCodes.Contains(c)).ToList(); var removed = beforeCodes.Where(c => !wanted.Contains(c)).ToList();
+        if (before.Count > 0 && added.Count == 0 && removed.Count == 0) { TempData["Success"] = "No changes to save."; return RedirectToAction(nameof(Roles)); }
+        // The first save also stores the marker row, so a role saved with nothing ticked stays "set up" (shows no sections).
+        _context.RoleDashboardSections.RemoveRange(before);
+        _context.RoleDashboardSections.Add(new RoleDashboardSection { RoleId = id, SectionCode = DashboardSections.ConfiguredMarker });
+        foreach (var code in wanted) _context.RoleDashboardSections.Add(new RoleDashboardSection { RoleId = id, SectionCode = code });
+        var title = DashboardSections.All.ToDictionary(s => s.Code, s => s.Title);
+        string Names(IEnumerable<string> codes) => string.Join(", ", codes.Select(c => title.GetValueOrDefault(c, c)));
+        var detail = new StringBuilder();
+        if (before.Count == 0) detail.Append("First setup. ");
+        detail.Append("Shows: ").Append(wanted.Count == 0 ? "nothing (simple page)" : Names(wanted)).Append(". ");
+        if (added.Count > 0) detail.Append("Added: ").Append(Names(added)).Append(". ");
+        if (removed.Count > 0) detail.Append("Removed: ").Append(Names(removed)).Append('.');
+        Audit("Dashboard changed", role.Name, detail.ToString().Trim());
+        await _context.SaveChangesWithAuditAsync();
+        var users = await _context.UserRoles.CountAsync(u => u.RoleId == id);
+        TempData["Success"] = $"Dashboard for '{role.Name}' saved ({wanted.Count} section(s) shown)." + (users > 0 ? $" It applies to {users} user(s) on their next visit to the dashboard." : "");
+        return RedirectToAction(nameof(Roles));
+    }
+
     // ── USERS ────────────────────────────────────────────────────────────────
     [HttpGet("Users")]
     public async Task<IActionResult> Users(string? q = null, int? roleId = null, string? status = null)

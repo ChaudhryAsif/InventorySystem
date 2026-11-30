@@ -1,0 +1,24 @@
+/* "Create item" box that opens from inside any item picker. */
+.iqc-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px}
+.iqc-box{background:#fff;border-radius:12px;width:100%;max-width:460px;max-height:92vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3);font-family:inherit;color:#243b53}
+.iqc-box header{padding:18px 22px 0}
+.iqc-box h3{margin:0 0 4px;font-size:18px}
+.iqc-box header p{margin:0;color:#64748b;font-size:13px;line-height:1.5}
+.iqc-form{padding:14px 22px 20px;display:grid;gap:14px}
+.iqc-field{display:grid;gap:5px}
+.iqc-field label{font-size:13px;font-weight:600;color:#334155}
+.iqc-field input,.iqc-field select{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fff}
+.iqc-field input:disabled,.iqc-field select:disabled{background:#f1f5f9;color:#475569}
+.iqc-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.iqc-hint{color:#64748b;font-size:12px}
+.iqc-error{background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;font-size:13px}
+.iqc-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:2px}
+.iqc-btn{padding:10px 18px;border-radius:8px;border:1px solid #2d5e78;background:#2d5e78;color:#fff;font:inherit;cursor:pointer}
+.iqc-btn.secondary{background:#fff;color:#2d5e78}
+.iqc-btn:disabled{opacity:.6;cursor:not-allowed}
+/* The buttons that open it, inside each picker */
+.iqc-new{padding:8px 14px;border-radius:8px;border:1px solid #16a34a;background:#16a34a;color:#fff;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.iqc-new:hover{background:#15803d}
+.iqc-link{display:inline-block;margin-top:10px;padding:8px 14px;border-radius:8px;border:1px solid #16a34a;background:#f0fdf4;color:#166534;font:inherit;cursor:pointer}
+.gp-option.iqc-create{border-top:1px dashed #cbd5e1;color:#166534;font-weight:600}
+@media (max-width:480px){.iqc-row{grid-template-columns:1fr}}

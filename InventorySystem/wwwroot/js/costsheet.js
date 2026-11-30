@@ -1001,3 +1001,18 @@ function recalcClientCosting() {
     document.getElementById('finalCostDisplay').textContent = ClientCartonCosting.round(out.finalCostWOGST).toFixed(2);
     document.getElementById('finalRateDisplay').textContent = ClientCartonCosting.round(out.finalRateWithGST).toFixed(2);
 }
+
+
+// Create item from inside the picker (see item-quick-create.js).
+(function(){
+    const go=()=>ItemQuickCreate.attach({
+        modal:'#plyItemModal',bar:'.item-search-filters',input:'#plyItemSearch',empty:'#plyItemEmptyState',
+        context:()=>({groupType:'RawMaterial',unit:'kg',lockUnit:true}),
+        onCreated:async item=>{
+            document.getElementById('plyItemSearch').value='';document.getElementById('plyCategoryFilter').value='';loadPlyItems();
+            await ItemQuickCreate.waitFor(()=>allPlyItems.some(i=>String(i.itemId)===String(item.itemId)));
+            const found=allPlyItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#plyItemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            if(found&&row){selectPlyItemRow(row,found);row.scrollIntoView({block:'nearest'});}
+        }});
+    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
+})();

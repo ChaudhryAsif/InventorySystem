@@ -6,7 +6,7 @@
     // Words a control's label starts with (after any icon or plus sign), per verb.
     const LABEL = {
         create: /^(new|add|create|import|upload|send)\b/,
-        edit: /^(edit|update|approve|mark|reverse|complete|record|pay|receive|settle|reconcile|finali[sz]e|link)\b/,
+        edit: /^(edit|update|approve|mark|reverse|complete|record|pay|receive|settle|reconcile|finali[sz]e|link|issue|produce|close order)\b/,
         post: /^(post|approve|finali[sz]e)\b/,
         delete: /^(delete|remove|void)\b|^cancel (order|invoice|pass|voucher|sheet|entry)/
     };
@@ -36,7 +36,24 @@
             return null;
         }
 
-        const hide = el => { el.style.display = 'none'; el.setAttribute('data-view-only-hidden', 'true'); };
+        // A page's own style (for example a row menu's) can force a display value, so hiding is done by a rule that wins over them.
+        const style = document.createElement('style');
+        style.textContent = 'html body [data-view-only-hidden][data-view-only-hidden][data-view-only-hidden][data-view-only-hidden]{display:none !important}';
+        document.head.append(style);
+        const hide = el => { el.setAttribute('data-view-only-hidden', 'true'); };
+
+        // A row menu ("...") whose items are all hidden would open empty, so its button goes too.
+        function tidyMenus(root) {
+            const menus = new Set(root.querySelectorAll?.('.am') || []);
+            const own = root.closest?.('.am'); if (own) menus.add(own);
+            if (root.matches?.('.am')) menus.add(root);
+            for (const am of menus) {
+                const menu = am.querySelector('.am-menu'), toggle = am.querySelector('.am-toggle'); if (!menu || !toggle) continue;
+                const live = [...menu.querySelectorAll('button, a, [role=menuitem]')].some(i => !i.hasAttribute('data-view-only-hidden'));
+                if (!live) hide(toggle);
+            }
+        }
+
         function scan(root) {
             const nodes = root.matches?.(CONTROLS) ? [root] : [];
             root.querySelectorAll?.(CONTROLS).forEach(n => nodes.push(n));
@@ -44,6 +61,7 @@
                 if (el.hasAttribute('data-view-only-hidden') || el.closest(SKIP)) continue;
                 if (el.hasAttribute('data-write') || verbOf(el)) hide(el);
             }
+            tidyMenus(root);
         }
 
         // Rows and menus the page builds later are checked too.

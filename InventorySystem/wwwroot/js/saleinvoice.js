@@ -788,3 +788,18 @@ function updateCashChange() {
 }
 document.getElementById('paymentMode').addEventListener('change', updateCashChange);
 document.getElementById('saleForm').addEventListener('input', updateCashChange);
+
+
+// Create item from inside the picker (see item-quick-create.js).
+(function(){
+    const go=()=>ItemQuickCreate.attach({
+        modal:'#itemModal',bar:'.item-search-filters',input:'#itemSearchInput',empty:'#itemEmptyState',
+        // The customer here is a Finished Goods item group, so the new item is created in it.
+        context:()=>({groupId:(typeof customerGroupId==='number'&&customerGroupId)||ItemQuickCreate.groupIdFrom(document.getElementById('hftxtCustomerId').value),lockGroup:true,groupType:'FinishedGoods'}),
+        onCreated:async item=>{
+            document.getElementById('itemSearchInput').value='';await loadItems();
+            const found=allItems.find(i=>String(i.itemID)===String(item.itemId));const row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
+        }});
+    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
+})();

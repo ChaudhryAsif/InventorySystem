@@ -7,17 +7,21 @@
 @{
     // Only a user with NO write permission in this page's module is treated as view-only: view-only.js then hides the write buttons.
     // Anyone with any write right (even just Create) is left alone. The server refuses every write without its permission either way.
-    var denyVerbs = "";
+    // canCreateItem decides whether the item pickers offer "Create item" (the server still needs Item.Create to save it).
+    var denyVerbs = ""; var canCreateItem = false;
     try
     {
-        if (User.Identity?.IsAuthenticated == true && !User.IsInRole("SuperAdmin") && int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var denyUserId))
+        if (User.Identity?.IsAuthenticated == true && User.IsInRole("SuperAdmin")) canCreateItem = true;
+        else if (User.Identity?.IsAuthenticated == true && int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var denyUserId))
         {
             var denyModule = InventorySystem.Core.Services.WriteScreens.ModuleFor(ViewContext.RouteData.Values["controller"]?.ToString() ?? "");
             var moduleCodes = await PosDb.Permissions.Where(x => x.Code.StartsWith(denyModule + ".")).Select(x => x.Code).ToListAsync();
-            denyVerbs = InventorySystem.Core.Services.ViewOnlyMode.DenyVerbs(denyModule, moduleCodes, await PermService.GetUserPermissionsAsync(denyUserId));
+            var userCodes = await PermService.GetUserPermissionsAsync(denyUserId);
+            canCreateItem = userCodes.Contains("Item.Create");
+            denyVerbs = InventorySystem.Core.Services.ViewOnlyMode.DenyVerbs(denyModule, moduleCodes, userCodes);
         }
     }
-    catch (Exception) { denyVerbs = ""; }   // never let this convenience stop a page from loading
+    catch (Exception) { denyVerbs = ""; canCreateItem = false; }   // never let this convenience stop a page from loading
 }
 
 <!DOCTYPE html>
@@ -30,6 +34,7 @@
     <title>@ViewData["Title"] - B. Packages</title>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/Admin.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/item-quick-create.css" asp-append-version="true" />
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="~/js/confirm-dialog.js" asp-append-version="true"></script>
     <script src="~/js/maintenance-feedback.js" asp-append-version="true"></script>
@@ -45,6 +50,7 @@
     <script src="~/js/view-popup.js" asp-append-version="true"></script>
     <script src="~/js/print-tab.js" asp-append-version="true"></script>
     <script src="~/js/view-only.js" asp-append-version="true"></script>
+    <script src="~/js/item-quick-create.js" asp-append-version="true"></script>
 
     <style>
         .sidebar-submenu {
@@ -178,7 +184,7 @@
         }
     </style>
 </head>
-<body data-deny="@denyVerbs">
+<body data-deny="@denyVerbs" data-can-create-item="@(canCreateItem ? "true" : "false")">
     <!-- Header -->
     <header class="main-header">
         <div class="header-content">

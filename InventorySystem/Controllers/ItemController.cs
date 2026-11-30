@@ -288,6 +288,7 @@ namespace InventorySystem.Controllers
                     _context.Items.Update(item);
 
                 await _context.SaveChangesAsync();
+                if (model.ItemID == 0 && ControllerContext?.HttpContext != null) HttpContext.Items["NewItemId"] = item.ItemID;
 
                 return Json(new { success = true });
             }
@@ -295,6 +296,46 @@ namespace InventorySystem.Controllers
             {
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
+        }
+
+        public sealed class QuickItemInput
+        {
+            public string? Name { get; set; }
+            public int CategoryId { get; set; }
+            public string? StockUnit { get; set; }
+            public decimal? SalePrice { get; set; }
+            public decimal? ReorderLevel { get; set; }
+        }
+
+        // The existing groups an item can be created in from inside an item picker. New groups are made on the Item Groups page.
+        [HttpGet]
+        public async Task<IActionResult> GetQuickCreateOptions(string? type = null)
+        {
+            if (type is not (null or "" or "RawMaterial" or "FinishedGoods"))
+                return BadRequest(new { success = false, message = "Unknown item type." });
+            var groups = _context.ItemCategory.AsNoTracking().Where(c => c.IsActive == true && (c.GroupType == "RawMaterial" || c.GroupType == "FinishedGoods"));
+            if (!string.IsNullOrEmpty(type)) groups = groups.Where(c => c.GroupType == type);
+            return Json(new { success = true, groups = await groups.OrderBy(c => c.CategoryName).Select(c => new { id = c.CategoryId, name = c.CategoryName, type = c.GroupType }).ToListAsync() });
+        }
+
+        // Create an item without leaving the screen that needs it. It goes through Save, so every rule of the Items page applies.
+        [HttpPost]
+        public async Task<IActionResult> QuickCreate([FromBody] QuickItemInput? input)
+        {
+            var name = (input?.Name ?? "").Trim();
+            if (input == null || name.Length == 0) return BadRequest(new { success = false, message = "Enter the item name." });
+            var group = await _context.ItemCategory.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == input.CategoryId && c.IsActive == true);
+            if (group == null) return BadRequest(new { success = false, message = "Choose an existing item group." });
+            if (group.GroupType is not ("RawMaterial" or "FinishedGoods"))
+                return BadRequest(new { success = false, message = "That group has no type yet. Set its type on the Item Groups page first." });
+            var model = new ItemViewModel
+            {
+                CategoryID = group.CategoryId, ItemName = name, ItemType = group.GroupType, StockUnit = input.StockUnit ?? "",
+                SalePrice = input.SalePrice ?? 0, ReorderLevel = input.ReorderLevel ?? 0, IsActive = true
+            };
+            var result = await Save(model, null);
+            if (!HttpContext.Items.TryGetValue("NewItemId", out var created) || created == null) return result;   // Save already explained what is wrong
+            return Ok(new { success = true, item = new { itemId = Convert.ToInt64(created), name, groupId = group.CategoryId, groupName = group.CategoryName, type = group.GroupType, unit = model.StockUnit, salePrice = model.SalePrice ?? 0, reorderLevel = model.ReorderLevel } });
         }
 
         [HttpPost]

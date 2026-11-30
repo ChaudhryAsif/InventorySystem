@@ -474,3 +474,17 @@ document.addEventListener('keydown', function (e) {
     if (document.getElementById('supplierModal').classList.contains('show')) closeSupplierModal();
     if (document.getElementById('itemModal').classList.contains('show')) closeItemModal();
 });
+
+// Create item from inside the picker (see item-quick-create.js).
+(function(){
+    const go=()=>ItemQuickCreate.attach({
+        modal:'#itemModal',bar:'.supplier-search-box',input:'#itemSearchInput',empty:'#itemEmptyState',
+        context:()=>({}),
+        onCreated:async item=>{
+            document.getElementById('itemSearchInput').value='';document.getElementById('categoryFilter').value='';loadItems();
+            await ItemQuickCreate.waitFor(()=>allItems.some(i=>String(i.itemId)===String(item.itemId)));
+            const found=allItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
+        }});
+    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
+})();

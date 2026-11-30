@@ -135,6 +135,20 @@ public class ViewOnlyUserTests
         Assert.Equal(1, await db.Roles.CountAsync(r => r.Name == "Admin")); Assert.Equal(1, await db.Roles.CountAsync(r => r.Name == "CostSheetUser")); Assert.Equal(1, await db.Roles.CountAsync(r => r.Name == "StandardUser"));
     }
 
+    private static string ViewOnlyScript()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "InventorySystem", "wwwroot", "js", "view-only.js"))) dir = dir.Parent;
+        return File.ReadAllText(Path.Combine(dir!.FullName, "InventorySystem", "wwwroot", "js", "view-only.js"));
+    }
+    [Fact] public void TheHidingRule_CannotBeOverriddenByAPagesOwnStyle_AndEmptyRowMenusLoseTheirButton()
+    {
+        var script = ViewOnlyScript();
+        Assert.Contains("display:none !important", script);          // a row menu forces display on its items; inline display:none lost to it
+        Assert.Contains("tidyMenus", script); Assert.Contains(".am-toggle", script);
+        foreach (var word in new[] { "void", "delete", "edit", "issue", "produce", "close order", "approve" }) Assert.Contains(word, script);
+    }
+
     [Fact] public async Task TheRole_HoldsEveryViewPermission_AndNothingElse()
     {
         using var db = await SeededDb(); var role = await Owner(db);
@@ -207,6 +221,11 @@ public class ViewOnlyUserTests
     [Theory]
     [InlineData("Sale", "Save")] [InlineData("Sale", "Delete")] [InlineData("Item", "Save")] [InlineData("Parties", "save")] [InlineData("GatePass", "Save")] [InlineData("GatePass", "SendToGroup")]
     [InlineData("Accounts", "SaveVoucher")] [InlineData("Accounts", "SavePayment")] [InlineData("Accounts", "PostVoucher")] [InlineData("Production", "Save")] [InlineData("StockAdjustment", "Save")] [InlineData("WhatsAppGroup", "Connect")]
+    // Everything a row menu or a toolbar can trigger: void, approve, cancel, update, import and the like.
+    [InlineData("Accounts", "VoidVoucher")] [InlineData("Accounts", "ApproveVoucher")] [InlineData("Accounts", "MarkCleared")] [InlineData("Accounts", "SaveOpeningBalances")] [InlineData("Accounts", "SaveAccountHead")] [InlineData("Accounts", "DeleteAccountHead")]
+    [InlineData("GatePass", "Cancel")] [InlineData("GatePass", "Delete")] [InlineData("Sale", "Update")] [InlineData("Purchase", "Update")] [InlineData("Purchase", "Delete")] [InlineData("SaleReturn", "Delete")] [InlineData("PurchaseReturn", "Update")]
+    [InlineData("CostSheet", "ImportExcel")] [InlineData("CostSheet", "MarkFinal")] [InlineData("CostSheet", "Delete")] [InlineData("Production", "SaveConsumption")] [InlineData("Production", "Record")] [InlineData("Production", "Reverse")] [InlineData("Production", "Complete")] [InlineData("Production", "Cancel")]
+    [InlineData("StockAdjustment", "Post")] [InlineData("Item", "Delete")] [InlineData("Category", "Delete")] [InlineData("Parties", "DeleteParty")] [InlineData("Item", "QuickCreate")]
     public async Task TheOwner_CannotSaveOrChangeAnything(string controller, string action)
     {
         using var db = await SeededDb(); var owner = await UserIn(db, (await Owner(db)).Id, 906);

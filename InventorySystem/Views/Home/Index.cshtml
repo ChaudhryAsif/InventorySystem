@@ -5,7 +5,10 @@
 }
 
 <link href="~/css/dashboard.css" rel="stylesheet" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+@if (Model.Show("SalesChart"))
+{
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+}
 
 <main class="main-content">
     <div class="page-header">
@@ -16,8 +19,11 @@
     </div>
 
     <!-- ── STAT CARDS ──────────────────────────────────────────────────── -->
+    @if (Model.Show("StatSales") || Model.Show("StatPurchases") || Model.Show("StatItems") || Model.Show("StatOrders"))
+    {
     <div class="stats-grid">
 
+        @if (Model.Show("StatSales")) {
         <div class="stat-card success">
             <div class="stat-header">
                 <span class="stat-label">Total Sales Today</span>
@@ -29,6 +35,8 @@
             </div>
         </div>
 
+        }
+        @if (Model.Show("StatPurchases")) {
         <div class="stat-card info">
             <div class="stat-header">
                 <span class="stat-label">Total Purchases Today</span>
@@ -40,6 +48,8 @@
             </div>
         </div>
 
+        }
+        @if (Model.Show("StatItems")) {
         <div class="stat-card warning">
             <div class="stat-header">
                 <span class="stat-label">Inventory Items</span>
@@ -49,6 +59,8 @@
             <div class="stat-change">⚠️ @Model.LowStockCount items low stock</div>
         </div>
 
+        }
+        @if (Model.Show("StatOrders")) {
         <div class="stat-card danger">
             <div class="stat-header">
                 <span class="stat-label">Pending / Active Orders</span>
@@ -57,51 +69,34 @@
             <div class="stat-value">@Model.PendingOrders</div>
             <div class="stat-change negative">@Model.YesterdayPendingOrders new yesterday</div>
         </div>
+        }
 
     </div>
+    }
 
     <!-- ── QUICK ACTIONS ───────────────────────────────────────────────── -->
+    @if (Model.Show("QuickActions") && Model.QuickLinks.Any())
+    {
     <div class="card">
         <div class="card-header"><h3 class="card-title">Quick Actions</h3></div>
         <div class="quick-actions">
-            <a href="/Sale/Index" class="quick-action-btn">
-                <div class="quick-action-icon">🛒</div>
-                <div class="quick-action-label">New Sale</div>
-            </a>
-            <a href="/Purchase/Index" class="quick-action-btn">
-                <div class="quick-action-icon">📥</div>
-                <div class="quick-action-label">New Purchase</div>
-            </a>
-            <a href="/Item/Index" class="quick-action-btn">
-                <div class="quick-action-icon">➕</div>
-                <div class="quick-action-label">Add Item</div>
-            </a>
-            <a href="/Parties/Index" class="quick-action-btn">
-                <div class="quick-action-icon">👥</div>
-                <div class="quick-action-label">Customers &amp; Suppliers</div>
-            </a>
-            <a href="/Report/StockReport" class="quick-action-btn">
-                <div class="quick-action-icon">📊</div>
-                <div class="quick-action-label">Reports</div>
-            </a>
-            <a href="/StockAdjustment/Create" class="quick-action-btn">
-                <div class="quick-action-icon">📦</div>
-                <div class="quick-action-label">Stock Adjust</div>
-            </a>
-            <a href="/Production/Create" class="quick-action-btn">
-                <div class="quick-action-icon">🏭</div>
-                <div class="quick-action-label">Create Production Order</div>
-            </a>
-            <a href="/Accounts/PaymentVoucher" class="quick-action-btn">
-                <div class="quick-action-icon">💳</div>
-                <div class="quick-action-label">Pay Money</div>
-            </a>
+            @foreach (var link in Model.QuickLinks)
+            {
+                <a href="@link.Url" class="quick-action-btn">
+                    <div class="quick-action-icon">@link.Icon</div>
+                    <div class="quick-action-label">@link.Label</div>
+                </a>
+            }
         </div>
     </div>
+    }
 
     <!-- ── CHARTS ROW ──────────────────────────────────────────────────── -->
+    @if (Model.Show("SalesChart") || Model.Show("RecentActivity"))
+    {
     <div class="dashboard-grid">
 
+        @if (Model.Show("SalesChart")) {
         <div class="chart-card">
             <div class="card-header">
                 <h3 class="card-title">📈 Sales & Purchases (Last 7 Days)</h3>
@@ -109,6 +104,9 @@
             <canvas id="salesChart" height="120"></canvas>
         </div>
 
+        }
+
+        @if (Model.Show("RecentActivity")) {
         <!-- Recent Activity -->
         <div class="chart-card">
             <div class="card-header">
@@ -131,9 +129,13 @@
                 }
             </ul>
         </div>
+        }
     </div>
+    }
 
     <!-- ── TOP SELLING ITEMS ───────────────────────────────────────────── -->
+    @if (Model.Show("TopItems"))
+    {
     <div class="card">
         <div class="card-header">
             <h3 class="card-title">🏆 Top Selling Items — This Month</h3>
@@ -181,10 +183,14 @@
             </table>
         </div>
     </div>
+    }
 
     <!-- ── BOTTOM GRID: Low Stock + Top Customers + Top Suppliers ─────── -->
+    @if (Model.Show("LowStock") || Model.Show("TopCustomers") || Model.Show("TopSuppliers"))
+    {
     <div class="dashboard-grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
 
+        @if (Model.Show("LowStock")) {
         <!-- Low Stock Alerts -->
         <div class="chart-card">
             <div class="card-header">
@@ -209,6 +215,9 @@
             </table>
         </div>
 
+        }
+
+        @if (Model.Show("TopCustomers")) {
         <!-- Top Customers -->
         <div class="chart-card">
             <div class="card-header">
@@ -233,6 +242,9 @@
             </table>
         </div>
 
+        }
+
+        @if (Model.Show("TopSuppliers")) {
         <!-- Top Suppliers -->
         <div class="chart-card">
             <div class="card-header">
@@ -256,11 +268,15 @@
                 </tbody>
             </table>
         </div>
+        }
 
     </div>
+    }
 </main>
 
 <!-- ── CHART.JS SCRIPT ─────────────────────────────────────────────────── -->
+@if (Model.Show("SalesChart"))
+{
 <script>
     const labels = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ChartLabels));
     const salesData = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ChartSalesData));
@@ -311,3 +327,4 @@
         }
     });
 </script>
+}

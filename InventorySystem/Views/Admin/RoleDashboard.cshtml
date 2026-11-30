@@ -1,0 +1,73 @@
+@using InventorySystem.Core.Services
+@model InventorySystem.Controllers.AdminController.RoleDashboardPage
+@{
+    ViewData["Title"] = "Role Dashboard";
+    Layout = "_Layout";
+}
+<link rel="stylesheet" href="~/css/access-admin.css" asp-append-version="true" />
+
+<div class="admin-page-header">
+    <span class="admin-page-icon">📊</span>
+    <div>
+        <h1 class="admin-page-title">Dashboard for @Model.Role.Name</h1>
+        <p class="admin-page-subtitle">@Model.Users user(s) have this role. Tick the parts of the dashboard they may see.</p>
+    </div>
+</div>
+
+@if (!Model.Configured)
+{
+    <div class="acc-alert info">
+        @if (Model.IsAdminDefault) { <text>Not set up yet, so this role sees the full dashboard. Save to choose.</text> }
+        else { <text>Not set up yet, so this role sees the simple welcome page. Tick sections and save to give it a dashboard.</text> }
+    </div>
+}
+
+<form method="post" id="dashForm">
+    @Html.AntiForgeryToken()
+    <div class="perm-bar">
+        <button type="button" class="admin-btn admin-btn-primary" data-dash="none">Clear all</button>
+        <button type="button" class="admin-btn admin-btn-primary" data-dash="all">Everything</button>
+        <span class="count" id="dashCount" role="status"></span>
+    </div>
+
+    <div class="perm-grid-wrap">
+        <table class="perm-grid">
+            <thead><tr><th>Show</th><th>Section</th><th>What it shows</th></tr></thead>
+            <tbody>
+            @foreach (var s in DashboardSections.All)
+            {
+                <tr>
+                    <td><input type="checkbox" name="sections" value="@s.Code" aria-label="@s.Title" @(Model.Selected.Contains(s.Code) ? "checked" : "") /></td>
+                    <td><strong>@s.Title</strong></td>
+                    <td>@s.Description</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="perm-help">
+        <b>How it works.</b> A section only loads its numbers for people who may see it. A user with several roles sees every section any of their roles allows.
+        Quick actions still show only the buttons the person has permission for. Ticking nothing gives the simple welcome page.
+    </div>
+
+    <div class="perm-footer">
+        <a asp-action="Roles" class="admin-btn admin-btn-secondary">← Back to Roles</a>
+        <button type="submit" class="admin-btn admin-btn-success">💾 Save Dashboard</button>
+    </div>
+</form>
+
+@section Scripts {
+<script>
+    (function () {
+        var boxes = Array.prototype.slice.call(document.querySelectorAll('#dashForm input[name="sections"]'));
+        var count = document.getElementById('dashCount');
+        function update() { count.textContent = boxes.filter(function (b) { return b.checked; }).length + ' of ' + boxes.length + ' sections ticked'; }
+        document.querySelectorAll('[data-dash]').forEach(function (btn) {
+            btn.addEventListener('click', function () { var on = btn.getAttribute('data-dash') === 'all'; boxes.forEach(function (b) { b.checked = on; }); update(); });
+        });
+        boxes.forEach(function (b) { b.addEventListener('change', update); });
+        update();
+    })();
+</script>
+}
