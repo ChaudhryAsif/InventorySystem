@@ -5,12 +5,36 @@ using InventorySystem.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using InventorySystem.Core.Options;
+using InventorySystem.Services.Services;
 
 namespace InventorySystem.Controllers;
 
 [Authorize]   // who may do what is decided by the GatePass permissions (see OperationFilter), not by role name
-public class GatePassController(ApplicationDbContext db,ILogger<GatePassController>? logger=null) : Controller
+public class GatePassController(ApplicationDbContext db,ILogger<GatePassController>? logger=null,ILedgerPostingService? ledger=null,IOptions<AccountingOptions>? accounting=null) : Controller
 {
+    // An Outward pass to a customer is the sale on the books: it debits the customer and credits Sales. The sale invoice posts nothing.
+    private async Task PostPassAsync(GatePass pass)
+    {
+        if(pass.Direction!="Outward")return;
+        var amount=Math.Round(pass.Lines.Sum(l=>l.TotalQuantity*(l.UnitPrice??0)),2);
+        if(amount<=0)return;
+        // A pass already booked through an older posted invoice must not be booked again.
+        if(await db.SaleInvoice.IgnoreQueryFilters().AnyAsync(s=>(s.GatePassId==pass.Id||db.SaleInvoiceGatePasses.Any(k=>k.SaleId==s.SaleId&&k.GatePassId==pass.Id))&&!s.IsCancelled&&(s.GLVoucherId!=null||db.AccountLedger.Any(l=>l.TransactionType==TransactionTypes.SaleInvoice&&l.ReferenceId==s.SaleId&&!l.IsVoid))))return;
+        int? partyId=pass.PartyId;
+        if(partyId==null&&pass.GroupId.HasValue&&await db.ItemCategory.AnyAsync(g=>g.CategoryId==pass.GroupId&&g.GroupType=="FinishedGoods"))
+            partyId=int.Parse(await FinishedGoodsCustomers.ResolveAsync(db,"group:"+pass.GroupId));
+        if(partyId==null)return;
+        db.AccountLedger.Add(new AccountLedger{PartyId=partyId.Value,EntryDate=pass.PassDate,TransactionType=TransactionTypes.GatePass,ReferenceId=pass.Id,Description="Gate Pass "+pass.PassNumber,Debit=amount,Credit=0,BranchId=pass.BranchId,CreatedDate=DateTime.Now});
+        await db.SaveChangesAsync();
+        if(ledger!=null&&(accounting?.Value.PostToGeneralLedger??false)){pass.GLVoucherId=await ledger.PostGatePassAsync(pass,partyId.Value,amount);await db.SaveChangesAsync();}
+    }
+    private async Task VoidPassPostingAsync(GatePass pass)
+    {
+        foreach(var row in await db.AccountLedger.Where(l=>l.TransactionType==TransactionTypes.GatePass&&l.ReferenceId==pass.Id&&!l.IsVoid).ToListAsync())row.IsVoid=true;
+        if(pass.GLVoucherId!=null&&ledger!=null){await ledger.VoidAsync(pass.GLVoucherId);pass.GLVoucherId=null;}
+    }
     private static bool DirectionValid(string? direction)=>direction is "Inward" or "Outward";
     public IActionResult Inward(){ViewBag.Direction="Inward";return View("Index");}
     public IActionResult Outward(){ViewBag.Direction="Outward";return View("Index");}
@@ -237,6 +261,10 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
     {
         if(model==null||!ModelState.IsValid||!Validator.TryValidateObject(model,new ValidationContext(model),new List<ValidationResult>(),true)||!DirectionValid(model.Direction)||model.Id<0||string.IsNullOrWhiteSpace(model.PartyName)||model.PassDate.Year<2000||model.BranchId<1||db.RestrictBranches&&!db.AllowedBranchIds.Contains(model.BranchId))
             return BadRequest(new{success=false,message="Enter a party, date, direction and authorized branch."});
+        if(model.PartyId.HasValue&&!await db.Parties.AnyAsync(p=>p.PartyId==model.PartyId&&p.Status=="active"))
+            return BadRequest(new{success=false,message="Select a valid party from the list."});
+        if(model.Direction=="Outward"&&!model.PartyId.HasValue&&!model.GroupId.HasValue)
+            return BadRequest(new{success=false,message="Select the customer from the list. The gate pass books the sale to that customer."});
         if(model.Id==0)
         {
             model.DepartureAt??=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,TimeZoneInfo.FindSystemTimeZoneById("Pakistan Standard Time"));
@@ -249,7 +277,7 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
         {
             var linked=model.Lines.Where(l=>l.ItemId.HasValue).ToList();
             var ids=linked.Select(l=>l.ItemId!.Value).Distinct().ToList();
-            var items=await db.Items.AsNoTracking().Where(i=>ids.Contains(i.ItemID)).Select(i=>new{i.ItemID,i.ItemName,i.StockUnit,i.IsActive,GroupActive=i.Category.IsActive,i.CategoryID}).ToDictionaryAsync(i=>i.ItemID);
+            var items=await db.Items.AsNoTracking().Where(i=>ids.Contains(i.ItemID)).Select(i=>new{i.ItemID,i.ItemName,i.StockUnit,i.IsActive,GroupActive=i.Category.IsActive,i.CategoryID,i.SalePrice}).ToDictionaryAsync(i=>i.ItemID);
             var original=model.Id>0?await db.GatePassLines.AsNoTracking().Where(l=>l.GatePassId==model.Id&&db.GatePasses.Any(g=>g.Id==l.GatePassId)).ToListAsync():new List<GatePassLine>();
             var savedGroupId=model.Id>0?await db.GatePasses.AsNoTracking().Where(g=>g.Id==model.Id).Select(g=>g.GroupId).SingleOrDefaultAsync():null;
             if(savedGroupId.HasValue&&!model.GroupId.HasValue)return BadRequest(new{success=false,message="Select an item group. A saved group cannot be cleared."});
@@ -262,6 +290,8 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
             }
             foreach(var line in linked)
             {
+                // An Outward line with no price takes the item's sale price, so the pass always has an amount to post.
+                if(model.Direction=="Outward"&&line.UnitPrice==null&&items.TryGetValue(line.ItemId!.Value,out var priced))line.UnitPrice=priced.SalePrice;
                 var prior=original.FirstOrDefault(l=>l.Id==line.Id&&l.ItemId==line.ItemId);
                 if(prior!=null)
                 {
@@ -295,17 +325,20 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
             if(pass.IsCancelled)return BadRequest(new{success=false,message="Cancelled gate passes cannot be edited."});
             if(model.ArrivalAt.HasValue&&(model.DepartureAt??pass.DepartureAt)<model.ArrivalAt)return BadRequest(new{success=false,message="Departure must be on or after arrival."});
             if(model.Id>0&&(pass.Direction!=model.Direction||pass.Revision!=model.Revision))return Conflict(new{success=false,message="This gate pass changed. Reload it before saving."});
-            if(model.Id>0){db.GatePassLines.RemoveRange(pass.Lines);pass.Lines.Clear();pass.Revision++;pass.UpdatedUtc=DateTime.UtcNow;}
-            pass.GroupId=model.GroupId;pass.Direction=model.Direction;pass.PassDate=model.PassDate.Date;pass.BranchId=model.BranchId;pass.PartyName=model.PartyName.Trim();pass.PartyAddress=model.PartyAddress;pass.PartyPhone=model.PartyPhone;
+            if(model.Id>0){await VoidPassPostingAsync(pass);db.GatePassLines.RemoveRange(pass.Lines);pass.Lines.Clear();pass.Revision++;pass.UpdatedUtc=DateTime.UtcNow;}
+            pass.PartyId=model.PartyId;pass.GroupId=model.GroupId;pass.Direction=model.Direction;pass.PassDate=model.PassDate.Date;pass.BranchId=model.BranchId;pass.PartyName=model.PartyName.Trim();pass.PartyAddress=model.PartyAddress;pass.PartyPhone=model.PartyPhone;
             pass.VehicleName=model.VehicleName;pass.VehicleNumber=model.VehicleNumber;pass.TransportCompany=model.TransportCompany;pass.BiltyNumber=model.BiltyNumber;pass.DriverName=model.DriverName;pass.DriverPhone=model.DriverPhone;
             pass.ArrivalAt=model.ArrivalAt;pass.DepartureAt=model.DepartureAt??pass.DepartureAt;pass.GrossWeightKg=model.GrossWeightKg;pass.TareWeightKg=model.TareWeightKg;
             pass.NetWeightKg=model.GrossWeightKg.HasValue&&model.TareWeightKg.HasValue?model.GrossWeightKg-model.TareWeightKg:null;
             pass.IssuedBy=model.IssuedBy;pass.DriverSignature=model.DriverSignature;pass.GateKeeper=model.GateKeeper;pass.ReceivedBy=model.ReceivedBy;pass.ReceiverReference=model.ReceiverReference;pass.Remarks=model.Remarks;
             pass.Lines=model.Lines.Select((l,i)=>new GatePassLine{SerialNo=i+1,ItemId=l.ItemId,UnitPrice=l.UnitPrice,Description=l.Description.Trim(),PackingType=l.PackingType,PackingQuantity=l.PackingQuantity,BundleQuantity=l.BundleQuantity,OpenCartonQuantity=l.OpenCartonQuantity,CalculateFromBundles=l.CalculateFromBundles,TotalQuantity=l.TotalQuantity,Unit=l.Unit}).ToList();
             if(model.Id==0)db.GatePasses.Add(pass);
-            await db.SaveChangesAsync();await tx.CommitAsync();
+            await db.SaveChangesAsync();
+            await PostPassAsync(pass);
+            await tx.CommitAsync();
             return Ok(new{success=true,id=pass.Id,revision=pass.Revision,passNumber=pass.PassNumber,message="Gate pass saved successfully."});
         }
+        catch(InvalidOperationException ex){await tx.RollbackAsync();return BadRequest(new{success=false,message=ex.Message});}
         catch(DbUpdateConcurrencyException){await tx.RollbackAsync();return Conflict(new{success=false,message="This gate pass changed. Reload it before saving."});}
     }
     [HttpPost]
@@ -318,6 +351,7 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
         if(request==null||request.Id<1||request.Reason?.Trim().Length is not (>=3 and <=500))return BadRequest(new{success=false,message="Enter a cancellation reason (3–500 characters)."});
         var pass=await db.GatePasses.SingleOrDefaultAsync(g=>g.Id==request.Id);if(pass==null)return NotFound();
         if(pass.IsCancelled||pass.Revision!=request.Revision)return Conflict(new{success=false,message="This gate pass changed. Reload the list."});
+        try{await VoidPassPostingAsync(pass);}catch(InvalidOperationException ex){return BadRequest(new{success=false,message=ex.Message});}
         pass.IsCancelled=true;pass.CancellationReason=request.Reason.Trim();pass.CancelledUtc=DateTime.UtcNow;pass.Revision++;
         try{await db.SaveChangesAsync();}catch(DbUpdateConcurrencyException){return Conflict(new{success=false,message="This gate pass changed. Reload the list."});}
         return Ok(new{success=true,message="Gate pass cancelled."});

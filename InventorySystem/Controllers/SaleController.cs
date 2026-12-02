@@ -58,6 +58,93 @@ namespace InventorySystem.Controllers
                     remainingQuantity = o.ProducedQty - o.Invoiced, availableStock = o.AvailableStock + o.EditQuantity }) });
         }
 
+        private bool CanReadGatePasses() =>
+            HttpContext?.RequestServices.GetService(typeof(IPermissionService)) is IPermissionService perms && perms.HasPermissionAsync(User, "GatePass.View").GetAwaiter().GetResult();
+
+        // A gate pass belongs to a customer when it was saved with that party, or with that customer's item group.
+        private async Task<(int? PartyId, int? GroupId)> CustomerLinkAsync(string? customer)
+        {
+            int? partyId = int.TryParse(customer, out var p) ? p : null;
+            int? groupId = null;
+            try { groupId = await SaleGroupSelection.GroupIdAsync(_context, customer); } catch (InvalidOperationException) { }
+            return (partyId, groupId);
+        }
+
+        // Every Outward gate pass of that one customer that is not cancelled; a pass can be invoiced any number of times.
+        [HttpGet]
+        public async Task<IActionResult> GetGatePasses(string? customer, int? saleId = null)
+        {
+            if (!CanReadGatePasses()) return Forbid();
+            if (string.IsNullOrWhiteSpace(customer)) return BadRequest(new { success = false, message = "Select the customer first." });
+            var (partyId, groupId) = await CustomerLinkAsync(customer);
+            var passes = await _context.GatePasses.Where(g => g.Direction == "Outward" && !g.IsCancelled && g.Lines.Any(l => l.TotalQuantity > 0)
+                    && (partyId != null && g.PartyId == partyId || groupId != null && g.GroupId == groupId))
+                .OrderByDescending(g => g.Id).Take(300).Include(g => g.Lines).ToListAsync();
+            // Information only: how many other live invoices already used each pass.
+            var passIds = passes.Select(g => g.Id).ToList();
+            var viaPrimary = await _context.SaleInvoice.IgnoreQueryFilters().Where(s => !s.IsCancelled && s.GatePassId != null && passIds.Contains(s.GatePassId.Value) && s.SaleId != saleId)
+                .Select(s => new { s.SaleId, Pass = s.GatePassId!.Value }).ToListAsync();
+            var viaLink = await (from l in _context.SaleInvoiceGatePasses join s in _context.SaleInvoice.IgnoreQueryFilters() on l.SaleId equals s.SaleId
+                                 where !s.IsCancelled && passIds.Contains(l.GatePassId) && s.SaleId != saleId select new { s.SaleId, Pass = l.GatePassId }).ToListAsync();
+            var invoiced = viaPrimary.Concat(viaLink).Distinct().GroupBy(x => x.Pass).ToDictionary(x => x.Key, x => x.Count());
+            var itemIds = passes.SelectMany(g => g.Lines).Where(l => l.ItemId != null).Select(l => l.ItemId!.Value).Distinct().ToList();
+            var items = await _context.Items.Where(i => itemIds.Contains(i.ItemID)).Select(i => new { i.ItemID, i.ItemName, i.StockUnit, SalePrice = i.SalePrice ?? 0 }).ToDictionaryAsync(i => i.ItemID);
+            var result = passes.Select(g =>
+            {
+                return new
+                {
+                    id = g.Id, passNumber = g.PassNumber, passDate = g.PassDate.ToString("yyyy-MM-dd"), partyName = g.PartyName, branchId = g.BranchId, remarks = g.Remarks,
+                    invoiceCount = invoiced.TryGetValue(g.Id, out var n) ? n : 0,
+                    lines = g.Lines.OrderBy(l => l.SerialNo).Select(l =>
+                    {
+                        var item = l.ItemId.HasValue && items.TryGetValue(l.ItemId.Value, out var i) ? i : null;
+                        return new
+                        {
+                            itemId = l.ItemId, description = l.Description, itemName = item?.ItemName, quantity = l.TotalQuantity, unit = item?.StockUnit ?? l.Unit,
+                            price = l.UnitPrice is > 0 ? l.UnitPrice.Value : item?.SalePrice ?? 0,
+                            availStock = l.ItemId.HasValue ? _context.Stock.Where(s => s.ItemId == l.ItemId && s.BranchId == g.BranchId).Sum(s => (decimal?)s.Quantity) ?? 0 : 0
+                        };
+                    }).ToList()
+                };
+            }).ToList();
+            return Json(new { success = true, passes = result });
+        }
+
+        // Rules for an invoice made from a gate pass; null when fine. Runs before anything is written.
+        private async Task<string?> GatePassErrorAsync(SaleInvoiceViewModel model)
+        {
+            // GatePassIds is the full list; the single GatePassId of older callers is folded in and stays the first pass.
+            var ids = (model.GatePassIds ?? []).Concat(model.GatePassId is int one ? [one] : []).Distinct().ToList();
+            model.GatePassIds = ids; model.GatePassId = ids.Count > 0 ? ids[0] : null;
+            if (ids.Count == 0) return null;
+            if (model.ProductionOrderId != null) return "An invoice can come from a production order or a gate pass, not both.";
+            // Re-saving an invoice that already has a pass needs no gate pass permission; linking a new pass does.
+            var had = model.SaleId == null ? new List<int>() : await _context.SaleInvoiceGatePasses.Where(l => l.SaleId == model.SaleId).Select(l => l.GatePassId).ToListAsync();
+            if (model.SaleId != null) had.AddRange(await _context.SaleInvoice.IgnoreQueryFilters().Where(s => s.SaleId == model.SaleId && s.GatePassId != null).Select(s => s.GatePassId!.Value).ToListAsync());
+            var (partyId, groupId) = await CustomerLinkAsync(model.CustomerID);
+            foreach (var id in ids)
+            {
+                var unchanged = had.Contains(id);
+                if (!unchanged && !CanReadGatePasses()) return "You do not have permission to use gate passes.";
+                var pass = await _context.GatePasses.Where(g => g.Id == id).Select(g => new { g.Direction, g.IsCancelled, g.PartyId, g.GroupId }).FirstOrDefaultAsync();
+                if (pass == null) return "Gate pass not found.";
+                // Only this customer's passes can be used; the items of the invoice are checked against the same customer.
+                if (!unchanged && !(partyId != null && pass.PartyId == partyId || groupId != null && pass.GroupId == groupId)) return "This gate pass belongs to a different customer.";
+                // An invoice already made from a pass can still be edited if the pass was cancelled later.
+                if (!unchanged && pass.Direction != "Outward") return "Only an Outward gate pass can be invoiced.";
+                if (!unchanged && pass.IsCancelled) return "This gate pass is cancelled.";
+            }
+            return null;
+        }
+
+        // Replaces the invoice's gate pass links with the ones on the screen.
+        private async Task SaveGatePassLinksAsync(int saleId, IEnumerable<int>? ids)
+        {
+            _context.SaleInvoiceGatePasses.RemoveRange(await _context.SaleInvoiceGatePasses.Where(l => l.SaleId == saleId).ToListAsync());
+            _context.SaleInvoiceGatePasses.AddRange((ids ?? []).Distinct().Select(id => new SaleInvoiceGatePass { SaleId = saleId, GatePassId = id }));
+            await _context.SaveChangesAsync();
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetCustomerGroups()
         {
@@ -93,6 +180,8 @@ namespace InventorySystem.Controllers
 
             // Create cannot use another invoice's ID to exclude its billed quantity.
             model.SaleId = null;
+            var passError = await GatePassErrorAsync(model);
+            if (passError != null) return BadRequest(new { success = false, message = passError });
             using var transaction = _context.Database.BeginAtomicTransaction();
             var branchId   = model.BranchID ?? 1;
             try { await SaleGroupSelection.ValidateItemsAsync(_context,model);
@@ -105,10 +194,7 @@ namespace InventorySystem.Controllers
             if (!validItems.Any())
                 return BadRequest("No valid items provided.");
 
-            // ── Pre-validate ALL stock (grouped by item) before touching the database ──
-            var stockError = ValidateStock(validItems, branchId);
-            if (stockError != null)
-                return Ok(new { success = false, message = stockError });
+            // Any sale may take stock below zero (the screen asks the user to confirm), so stock is not pre-validated.
 
             // ── All checks passed — write inside a single transaction ─────────
             try
@@ -120,6 +206,7 @@ namespace InventorySystem.Controllers
                     BranchID    = model.BranchID,
                     PaymentMode = model.PaymentMode,
                     ProductionOrderId = model.ProductionOrderId,
+                    GatePassId  = model.GatePassId,
                     RefNo       = model.RefNo,
                     GSTPer      = model.GSTPer,
                     GSTAmount   = model.GSTAmount,
@@ -134,8 +221,9 @@ namespace InventorySystem.Controllers
                 _context.SaleInvoice.Add(invoice);
                 _context.SaveChanges(); // materialise SaleId
 
-                await ApplyInvoiceLinesAndStockAsync(invoice, validItems, branchId);
-                await PostLedgerForSaleAsync(invoice);
+                await ApplyInvoiceLinesAndStockAsync(invoice, validItems, branchId, true);
+                await SaveGatePassLinksAsync(invoice.SaleId, model.GatePassIds);
+                // No ledger or voucher is posted here: the Outward gate pass books the sale to the customer.
 
                 transaction.Commit();
                 return Ok(new { success = true, message = "Sale invoice saved successfully", id = invoice.SaleId });
@@ -156,6 +244,8 @@ namespace InventorySystem.Controllers
             if (model.Items == null || !model.Items.Any())
                 return BadRequest("Invalid sale data.");
 
+            var passError = await GatePassErrorAsync(model);
+            if (passError != null) return BadRequest(new { success = false, message = passError });
             using var transaction = _context.Database.BeginAtomicTransaction();
             var branchId   = model.BranchID ?? 1;
             try { await InvoiceValidation.Validate(_context, model); }
@@ -176,17 +266,15 @@ namespace InventorySystem.Controllers
 
                 var bodies = _context.SaleInvoiceBody.Where(b => b.SaleId == invoice.SaleId).ToList();
 
+                // An invoice posted before accounts moved to the gate pass keeps posting when edited; newer invoices post nothing.
+                var hadPosting = invoice.GLVoucherId != null
+                    || await _context.AccountLedger.AnyAsync(l => l.TransactionType == TransactionTypes.SaleInvoice && l.ReferenceId == invoice.SaleId && !l.IsVoid);
+
                 // 1) Reverse the old invoice's effects (restore stock, drop ledger + bodies)
                 await ReverseInvoiceEffectsAsync(invoice, bodies);
                 _context.SaveChanges();
 
-                // 2) Validate the new lines against the now-restored stock
-                var stockError = ValidateStock(validItems, branchId);
-                if (stockError != null)
-                {
-                    transaction.Rollback();
-                    return Ok(new { success = false, message = stockError });
-                }
+                // 2) Stock may go below zero, so the new lines are not checked against it.
 
                 // 3) Update header + re-apply lines/stock/ledger
                 invoice.SaleDate    = model.SaleDate;
@@ -194,6 +282,7 @@ namespace InventorySystem.Controllers
                 invoice.BranchID    = model.BranchID;
                 invoice.PaymentMode = model.PaymentMode;
                 invoice.ProductionOrderId = model.ProductionOrderId;
+                invoice.GatePassId  = model.GatePassId;
                 invoice.RefNo       = model.RefNo;
                 invoice.GSTPer      = model.GSTPer;
                 invoice.GSTAmount   = model.GSTAmount;
@@ -204,8 +293,9 @@ namespace InventorySystem.Controllers
                 invoice.NetAmount   = model.NetAmount;
                 invoice.Remarks     = model.Remarks;
 
-                await ApplyInvoiceLinesAndStockAsync(invoice, validItems, branchId);
-                await PostLedgerForSaleAsync(invoice);
+                await ApplyInvoiceLinesAndStockAsync(invoice, validItems, branchId, true);
+                await SaveGatePassLinksAsync(invoice.SaleId, model.GatePassIds);
+                if (hadPosting) await PostLedgerForSaleAsync(invoice);
 
                 transaction.Commit();
                 return Ok(new { success = true, message = "Sale invoice updated successfully", id = invoice.SaleId });
@@ -257,7 +347,7 @@ namespace InventorySystem.Controllers
         // ── LIST data (with optional search + date range) ─────────────────────
         [HttpGet]
         public IActionResult GetSales(string? search, DateTime? from, DateTime? to, int page = 1, int pageSize = 50, bool includeCancelled = false, int? orderId = null,
-            string? customerId = null, int? paymentMode = null, string? status = null, long? itemId = null, decimal? minAmount = null, decimal? maxAmount = null)
+            string? customerId = null, int? paymentMode = null, string? status = null, long? itemId = null, decimal? minAmount = null, decimal? maxAmount = null, int? gatePassId = null)
         {
             status = string.IsNullOrWhiteSpace(status) ? (includeCancelled ? "all" : "active") : status.Trim().ToLowerInvariant();
             if (status is not ("active" or "cancelled" or "all")) status = "active";
@@ -276,6 +366,7 @@ namespace InventorySystem.Controllers
 
 
             if (orderId.HasValue) query = query.Where(s => s.ProductionOrderId == orderId.Value);
+            if (gatePassId.HasValue) query = query.Where(s => s.GatePassId == gatePassId.Value || _context.SaleInvoiceGatePasses.Any(l => l.SaleId == s.SaleId && l.GatePassId == gatePassId.Value));
             if (!string.IsNullOrWhiteSpace(customerId)) query = query.Where(s => s.CustomerID == customerId);
             if (paymentMode.HasValue) query = paymentMode.Value is 1 or 2 or 3
                 ? query.Where(s => s.PaymentMode == paymentMode.Value)
@@ -294,6 +385,7 @@ namespace InventorySystem.Controllers
                 {
                     s.SaleId,
                     s.ProductionOrderId,
+                    s.GatePassId,
                 s.IsCancelled,
                     SaleDate = s.SaleDate,
                     s.CustomerID,
@@ -308,10 +400,15 @@ namespace InventorySystem.Controllers
                 })
                 .Skip((page - 1) * pageSize).Take(pageSize).ToList();
 
+            var saleIds = sales.Select(s => s.SaleId).ToList();
+            var passLinks = _context.SaleInvoiceGatePasses.Where(l => saleIds.Contains(l.SaleId)).OrderBy(l => l.Id).Select(l => new { l.SaleId, l.GatePassId }).ToList()
+                .GroupBy(l => l.SaleId).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(l => "OGP-" + l.GatePassId.ToString("D6"))));
             var result = sales.Select(s => new
             {
                 s.SaleId,
                 s.ProductionOrderId,
+                s.GatePassId,
+                GatePassNumber = passLinks.TryGetValue(s.SaleId, out var numbers) ? numbers : s.GatePassId.HasValue ? "OGP-" + s.GatePassId.Value.ToString("D6") : null,
                 s.IsCancelled,
                 SaleDate = s.SaleDate.HasValue ? s.SaleDate.Value.ToString("yyyy-MM-dd") : "",
                 CustomerName = s.CustomerName ?? $"#{s.CustomerID}",
@@ -337,6 +434,20 @@ namespace InventorySystem.Controllers
             var itemIds = _context.SaleInvoiceBody.Where(b => b.ItemId != null && sales.Any(s => s.SaleId == b.SaleId)).Select(b => b.ItemId!.Value).Distinct().ToList();
             var items = _context.Items.Where(i => itemIds.Contains(i.ItemID)).OrderBy(i => i.ItemName).Select(i => new { id = i.ItemID, name = i.ItemName }).ToList();
             return Json(new { success = true, customers, items });
+        }
+
+        // Gate passes that have sales, for the Sale list gate pass filter.
+        [HttpGet]
+        public IActionResult GetSaleGatePasses(bool includeCancelled = false)
+        {
+            var sales = includeCancelled
+                ? _context.SaleInvoice.IgnoreQueryFilters().Where(s => !_context.RestrictBranches || _context.AllowedBranchIds.Contains(s.BranchID ?? 1))
+                : _context.SaleInvoice.AsQueryable();
+            var ids = sales.Where(s => s.GatePassId != null).Select(s => s.GatePassId!.Value)
+                .Concat(_context.SaleInvoiceGatePasses.Where(l => sales.Any(s => s.SaleId == l.SaleId)).Select(l => l.GatePassId)).Distinct().ToList();
+            var passes = _context.GatePasses.Where(g => ids.Contains(g.Id)).OrderByDescending(g => g.Id).Select(g => new { id = g.Id, partyName = g.PartyName }).ToList()
+                .Select(g => new { g.id, number = "OGP-" + g.id.ToString("D6"), g.partyName });
+            return Json(new { success = true, passes });
         }
 
         // Production orders that have sales, for the Sale list order filter and its summary line.
@@ -393,10 +504,17 @@ namespace InventorySystem.Controllers
                 })
                 .ToList();
 
+            // Every pass on the invoice; an older invoice with only the single GatePassId still shows it.
+            var passIdsOnInvoice = _context.SaleInvoiceGatePasses.Where(l => l.SaleId == invoice.SaleId).OrderBy(l => l.Id).Select(l => l.GatePassId).ToList();
+            if (passIdsOnInvoice.Count == 0 && invoice.GatePassId.HasValue) passIdsOnInvoice.Add(invoice.GatePassId.Value);
+            var passesOnInvoice = passIdsOnInvoice.Select(id => new { id, number = "OGP-" + id.ToString("D6") }).ToList();
             return Json(new
             {
                 invoice.SaleId,
                 invoice.ProductionOrderId,
+                invoice.GatePassId,
+                GatePassNumber = invoice.GatePassId.HasValue ? "OGP-" + invoice.GatePassId.Value.ToString("D6") : null,
+                GatePasses = passesOnInvoice,
                 SaleDate = invoice.SaleDate.HasValue ? invoice.SaleDate.Value.ToString("yyyy-MM-dd") : "",
                 invoice.CustomerID,
                 CustomerGroupId=CustomerGroupId(invoice.CustomerID),
@@ -461,27 +579,8 @@ namespace InventorySystem.Controllers
         //  Private helpers — single source of truth for stock + ledger effects
         // ───────────────────────────────────────────────────────────────────────
 
-        /// <summary>Returns an error message if any grouped line exceeds stock, else null.</summary>
-        private string? ValidateStock(List<SaleItemViewModel> validItems, int branchId)
-        {
-            var groupedItems = validItems
-                .GroupBy(i => i.ItemId)
-                .Select(g => new { ItemId = g.Key, TotalQty = g.Sum(x => x.Quantity), Desc = g.First().Desc });
-
-            foreach (var group in groupedItems)
-            {
-                var stock = _context.Stock
-                    .FirstOrDefault(s => s.ItemId == group.ItemId && s.BranchId == branchId);
-
-                if (stock == null || stock.Quantity < group.TotalQty)
-                    return $"Insufficient stock for \"{group.Desc ?? group.ItemId.ToString()}\". " +
-                           $"Available: {stock?.Quantity ?? 0}, Requested: {group.TotalQty}";
-            }
-            return null;
-        }
-
-        /// <summary>Adds line items and deducts stock. Caller must have validated stock first.</summary>
-        private async Task ApplyInvoiceLinesAndStockAsync(SaleInvoice invoice, List<SaleItemViewModel> validItems, int branchId)
+        /// <summary>Adds line items and deducts stock; stock may go below zero when allowNegativeStock is set.</summary>
+        private async Task ApplyInvoiceLinesAndStockAsync(SaleInvoice invoice, List<SaleItemViewModel> validItems, int branchId, bool allowNegativeStock = false)
         {
             foreach (var item in validItems)
             {
@@ -497,7 +596,7 @@ namespace InventorySystem.Controllers
                     Total     = item.Total
                 });
 
-                await _stock.AdjustAsync(item.ItemId!.Value, branchId, -item.Quantity);
+                await _stock.AdjustAsync(item.ItemId!.Value, branchId, -item.Quantity, allowNegativeStock);
             }
             _context.SaveChanges();
         }
@@ -573,7 +672,8 @@ namespace InventorySystem.Controllers
             foreach (var body in bodies)
             {
                 if (body.ItemId == null) continue;
-                await _stock.AdjustAsync(body.ItemId.Value, branchId, body.Quantity ?? 0);
+                // Putting stock back must work even when stock is already below zero (short sales are allowed).
+                await _stock.AdjustAsync(body.ItemId.Value, branchId, body.Quantity ?? 0, allowNegative: true);
             }
 
             // Remove the sale-invoice receivable ledger row(s)

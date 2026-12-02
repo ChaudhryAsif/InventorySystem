@@ -47,8 +47,9 @@
         <div class="fg"><label>Search</label><input type="text" id="fSearch" placeholder="Customer, ref, remarks, item or #" onkeyup="if(event.key==='Enter')loadSales()"></div>
         <div class="fg"><label>Customer</label><select id="fCustomer" onchange="loadSales()"><option value="">All customers</option></select></div>
         <div class="fg"><label>Payment</label><select id="fPayment" onchange="loadSales()"><option value="">All payments</option><option value="1">Cash</option><option value="2">Cheque</option><option value="3">Bank Transfer</option><option value="0">Credit</option></select></div>
-        <div class="fg"><label>Status</label><select id="fStatus" onchange="loadOrders().then(loadSales)"><option value="active">Active</option><option value="cancelled">Cancelled only</option><option value="all">Active and cancelled</option></select></div>
+        <div class="fg"><label>Status</label><select id="fStatus" onchange="loadOrders().then(loadGatePassOptions).then(loadSales)"><option value="active">Active</option><option value="cancelled">Cancelled only</option><option value="all">Active and cancelled</option></select></div>
         <div class="fg"><label>Production order</label><select id="fOrder" onchange="loadSales()"><option value="">All orders</option></select></div>
+        <div class="fg"><label>Gate pass</label><select id="fGate" onchange="loadSales()"><option value="">All gate passes</option></select></div>
         <div class="fg"><label>From</label><input type="date" id="fFrom" onchange="loadSales()"></div>
         <div class="fg"><label>To</label><input type="date" id="fTo" onchange="loadSales()"></div>
         <div class="fg"><label>&nbsp;</label><button class="sl-btn" style="background:#0f172a;" onclick="loadSales()">🔍 Filter</button></div>
@@ -75,7 +76,7 @@
                 <th>Date</th>
                 <th>Customer</th>
                 <th>Ref No</th>
-                <th>Order</th>
+                <th>Order / Gate pass</th>
                 <th>Payment</th>
                 <th class="sl-num">Items</th>
                 <th class="sl-num">Net Amount</th>
@@ -102,13 +103,15 @@ async function loadSales(){
     const extra = { customerId: document.getElementById('fCustomer').value, paymentMode: document.getElementById('fPayment').value,
         status: document.getElementById('fStatus').value, itemId: document.getElementById('fItem').value,
         minAmount: document.getElementById('fMin').value, maxAmount: document.getElementById('fMax').value };
+    const g = document.getElementById('fGate').value;
     if(o) qs.append('orderId', o);
+    if(g) qs.append('gatePassId', g);
     showOrderNote(o);
     for(const [k, v] of Object.entries(extra)) if(v !== '' && !(k === 'status' && v === 'active')) qs.append(k, v);
     if(s) qs.append('search', s);
     if(f) qs.append('from', f);
     if(t) qs.append('to', t);
-    const filterCount = [s, f, t, o, extra.customerId, extra.paymentMode, extra.itemId, extra.minAmount, extra.maxAmount].filter(v => v !== '').length + (extra.status !== 'active' ? 1 : 0);
+    const filterCount = [s, f, t, o, g, extra.customerId, extra.paymentMode, extra.itemId, extra.minAmount, extra.maxAmount].filter(v => v !== '').length + (extra.status !== 'active' ? 1 : 0);
 
     const body = document.getElementById('salesBody');
     body.innerHTML = '<tr><td colspan="9" class="sl-empty">Loading…</td></tr>';
@@ -139,7 +142,7 @@ async function loadSales(){
                 <td>${s.saleDate || '-'}</td>
                 <td>${escapeHtml(s.customerName || '-')}</td>
                 <td>${escapeHtml(s.refNo || '-')}</td>
-                <td>${s.productionOrderId ? `<a href="#" title="View order details" onclick="viewOrder(${s.productionOrderId});return false;">#${s.productionOrderId}</a>` : '-'}</td>
+                <td>${s.productionOrderId ? `<a href="#" title="View order details" onclick="viewOrder(${s.productionOrderId});return false;">#${s.productionOrderId}</a>` : (s.gatePassNumber ? `<a href="#" title="View gate pass" onclick="viewGatePass(${s.gatePassId});return false;">${s.gatePassNumber}</a>` : '-')}</td>
                 <td><span class="sl-badge ${s.paymentMode==='Credit'?'b-credit':'b-paid'}">${s.paymentMode}</span></td>
                 <td class="sl-num">${s.itemCount}</td>
                 <td class="sl-num">${fmt(s.netAmount)}</td>
@@ -160,9 +163,9 @@ function clearFilters(){
     document.getElementById('fSearch').value='';
     document.getElementById('fFrom').value='';
     document.getElementById('fTo').value='';
-    for(const id of ['fOrder','fCustomer','fPayment','fItem','fMin','fMax']) document.getElementById(id).value='';
+    for(const id of ['fOrder','fGate','fCustomer','fPayment','fItem','fMin','fMax']) document.getElementById(id).value='';
     document.getElementById('fStatus').value='active';
-    loadOrders().then(loadSales);
+    loadOrders().then(loadGatePassOptions).then(loadSales);
 }
 function toggleMore(){
     const box = document.getElementById('slFilters'), open = box.classList.toggle('open');
@@ -209,6 +212,17 @@ function showOrderNote(id){
     box.innerHTML = '<strong>Order #' + o.productionOrderId + '</strong> ' + escapeHtml(o.productName || '') + ': ' + o.orderQty + ' ordered, ' + o.producedQty + ' produced, <strong>' + o.invoiced + ' invoiced</strong>, ' + (unsold > 0 ? unsold + ' unsold' : 'fully invoiced') + ', invoiced total ' + fmt(o.invoicedAmount) + '. <a onclick="clearFilters()">Show all</a>';
     box.hidden = false;
 }
+async function loadGatePassOptions(){
+    const select = document.getElementById('fGate'), keep = select.value;
+    try{
+        const res = await fetch('/Sale/GetSaleGatePasses' + (document.getElementById('fStatus').value !== 'active' ? '?includeCancelled=true' : ''));
+        const data = await res.json();
+        select.replaceChildren(new Option('All gate passes', ''));
+        for(const g of data.passes || []) select.add(new Option(g.number + '  ' + (g.partyName || ''), g.id));
+    }catch(e){ select.replaceChildren(new Option('All gate passes', '')); }
+    select.value = keep; if(select.value !== keep) select.value = '';
+}
+function viewGatePass(id){ ViewPopup.open('Gate Pass', '/GatePass/Print/' + id + '?popup=1', '/GatePass/Print/' + id); }
 function viewOrder(id){ ViewPopup.open('Production Order #' + id, '/Production/Print/' + id + '?popup=1', '/Production/Print/' + id); }
 
 function viewSale(id){ ViewPopup.open('Sale Invoice #' + id, '/Sale/Print/' + id + '?popup=1', '/Sale/Print/' + id); }
@@ -218,10 +232,10 @@ async function deleteSale(id){
     try{
         const res = await fetch('/Sale/Delete?id=' + id, { method:'POST' });
         const data = await res.json();
-        if(data.success){ await alertDialog('✅ ' + data.message); await loadOrders(); loadSales(); }
+        if(data.success){ await alertDialog('✅ ' + data.message); await loadOrders(); await loadGatePassOptions(); loadSales(); }
         else await alertDialog('❌ ' + (data.message || 'Delete failed.'));
     }catch(e){ await alertDialog('Error deleting invoice.', { type: 'error' }); }
 }
 
-document.addEventListener('DOMContentLoaded', () => { loadFilterOptions(); loadOrders().then(loadSales); });
+document.addEventListener('DOMContentLoaded', () => { loadFilterOptions(); loadOrders().then(loadGatePassOptions).then(loadSales); });
 </script>

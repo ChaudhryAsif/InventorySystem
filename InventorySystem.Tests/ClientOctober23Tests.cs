@@ -19,30 +19,31 @@ public class ClientOctober23Tests
     private static ApplicationDbContext Db()=>new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).ConfigureWarnings(w=>w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
     private static JsonElement Data(IActionResult result)=>JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(result).Value);
     private static GatePassController Gate(ApplicationDbContext db)=>new(db){ControllerContext=new(){HttpContext=new DefaultHttpContext{User=new(new ClaimsIdentity([new Claim(ClaimTypes.Name,"QA")],"QA"))}}};
-    private static GatePass Pass(string direction="Outward")=>new(){Direction=direction,PartyName="QA",BranchId=1,DriverName="QA Driver",Lines=[new(){Description="Cartons",Unit="pcs",PackingQuantity=50,BundleQuantity=10,OpenCartonQuantity=3,CalculateFromBundles=true,TotalQuantity=999}]};
+    private static void Cust(ApplicationDbContext db){db.Parties.Add(new(){PartyId=1,PartyName="QA",PartyType="customer",Status="active"});db.SaveChanges();}
+    private static GatePass Pass(string direction="Outward")=>new(){Direction=direction,PartyName="QA",PartyId=1,BranchId=1,DriverName="QA Driver",Lines=[new(){Description="Cartons",Unit="pcs",PackingQuantity=50,BundleQuantity=10,OpenCartonQuantity=3,CalculateFromBundles=true,TotalQuantity=999}]};
     [Theory][InlineData("Inward")][InlineData("Outward")]
     public async Task CartonsCalculateOnServerAndPreserveOpenQuantityWhenEditedAndPrinted(string direction)
     {
-        using var db=Db();var c=Gate(db);var m=Pass(direction);Assert.IsType<OkObjectResult>(await c.Save(m));var saved=await db.GatePasses.Include(g=>g.Lines).SingleAsync();var line=Assert.Single(saved.Lines);
+        using var db=Db();Cust(db);var c=Gate(db);var m=Pass(direction);Assert.IsType<OkObjectResult>(await c.Save(m));var saved=await db.GatePasses.Include(g=>g.Lines).SingleAsync();var line=Assert.Single(saved.Lines);
         Assert.Equal(503,line.TotalQuantity);Assert.Equal(3,line.OpenCartonQuantity);Assert.True(line.CalculateFromBundles);Assert.Equal("QA Driver",saved.DriverSignature);Assert.Equal("M. Nadeem",saved.IssuedBy);Assert.Equal("M. Yameen",saved.GateKeeper);Assert.Equal("M. Sami Ullah",saved.ReceivedBy);Assert.NotNull(saved.DepartureAt);
         var departure=saved.DepartureAt;m.Id=saved.Id;m.Revision=saved.Revision;m.DepartureAt=null;m.Lines[0].OpenCartonQuantity=7;Assert.IsType<OkObjectResult>(await c.Save(m));Assert.Equal(departure,saved.DepartureAt);Assert.Equal(507,Assert.Single(saved.Lines).TotalQuantity);Assert.IsType<ViewResult>(await c.Print(saved.Id));Assert.Empty(db.Stock);Assert.Empty(db.AccountLedger);
     }
     [Fact]
     public async Task HistoricalTotalsAndStaffRemainUnchangedUntilPackingCalculationIsSelected()
     {
-        using var db=Db();var c=Gate(db);var m=Pass();m.Lines[0].CalculateFromBundles=false;m.Lines[0].OpenCartonQuantity=0;m.Lines[0].TotalQuantity=777;m.IssuedBy="Original issuer";m.GateKeeper="Original guard";m.ReceivedBy="Original receiver";m.DepartureAt=new DateTime(2026,10,20,12,0,0);
+        using var db=Db();Cust(db);var c=Gate(db);var m=Pass();m.Lines[0].CalculateFromBundles=false;m.Lines[0].OpenCartonQuantity=0;m.Lines[0].TotalQuantity=777;m.IssuedBy="Original issuer";m.GateKeeper="Original guard";m.ReceivedBy="Original receiver";m.DepartureAt=new DateTime(2026,10,20,12,0,0);
         Assert.IsType<OkObjectResult>(await c.Save(m));var saved=await db.GatePasses.SingleAsync();m.Id=saved.Id;m.Revision=saved.Revision;m.Remarks="Updated remark";Assert.IsType<OkObjectResult>(await c.Save(m));Assert.Equal(777,Assert.Single(saved.Lines).TotalQuantity);Assert.Equal("Original issuer",saved.IssuedBy);Assert.Equal("Original guard",saved.GateKeeper);Assert.Equal("Original receiver",saved.ReceivedBy);Assert.Equal(m.DepartureAt,saved.DepartureAt);
         m.Revision=saved.Revision;m.Lines[0].CalculateFromBundles=true;Assert.IsType<OkObjectResult>(await c.Save(m));Assert.Equal(500,Assert.Single(saved.Lines).TotalQuantity);
     }
     [Theory][InlineData(-1,2,0)][InlineData(50,1.5,0)][InlineData(50,2,-1)][InlineData(0,2,0)][InlineData(100000000,100000000,0)]
     public async Task InvalidCartonArithmeticIsRejected(decimal packing,decimal bundles,decimal open)
     {
-        using var db=Db();var m=Pass();m.Lines[0].PackingQuantity=packing;m.Lines[0].BundleQuantity=bundles;m.Lines[0].OpenCartonQuantity=open;Assert.IsType<BadRequestObjectResult>(await Gate(db).Save(m));Assert.Empty(db.GatePasses);
+        using var db=Db();Cust(db);var m=Pass();m.Lines[0].PackingQuantity=packing;m.Lines[0].BundleQuantity=bundles;m.Lines[0].OpenCartonQuantity=open;Assert.IsType<BadRequestObjectResult>(await Gate(db).Save(m));Assert.Empty(db.GatePasses);
     }
     [Fact]
     public async Task KgQuantitiesRemainManualAndLooseCartonsCanSaveWithoutBundles()
     {
-        using var db=Db();var c=Gate(db);var kg=Pass();kg.Lines[0]=new(){Description="Paper",Unit="kg",TotalQuantity=12.75m};Assert.IsType<OkObjectResult>(await c.Save(kg));Assert.Equal(12.75m,await db.GatePassLines.Select(l=>l.TotalQuantity).SingleAsync());
+        using var db=Db();Cust(db);var c=Gate(db);var kg=Pass();kg.Lines[0]=new(){Description="Paper",Unit="kg",TotalQuantity=12.75m};Assert.IsType<OkObjectResult>(await c.Save(kg));Assert.Equal(12.75m,await db.GatePassLines.Select(l=>l.TotalQuantity).SingleAsync());
         kg=Pass();kg.Lines[0].Unit="kg";Assert.IsType<BadRequestObjectResult>(await c.Save(kg));
         var loose=Pass();loose.Lines[0].PackingQuantity=0;loose.Lines[0].BundleQuantity=0;loose.Lines[0].OpenCartonQuantity=8;Assert.IsType<OkObjectResult>(await c.Save(loose));Assert.Contains(db.GatePassLines,l=>l.TotalQuantity==8);
     }

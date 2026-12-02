@@ -3,7 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const direction=app.dataset.direction, id=Number(app.dataset.id||0);
     const byId=id=>document.getElementById(id), esc=window.escapeHtml;
     let page=1, revision=1, branchId=1, busy=false, request=0, dirty=false, pickerId=0, activePicker=null;
-    let selectedGroupId=null,selectedParty=null;const groupOptions=new Map(),itemPickers=new Map();
+    let selectedGroupId=null,selectedParty=null,selectedPartyId=null;const groupOptions=new Map(),itemPickers=new Map();
     document.addEventListener('pointerdown',event=>{if(activePicker&&!activePicker.wrapper.contains(event.target))activePicker.close();});
     const number=n=>(Number(n)||0).toLocaleString(undefined,{maximumFractionDigits:3});
     const passNo=g=>(g.direction==='Inward'?'IGP-':'OGP-')+String(g.id).padStart(6,'0');
@@ -121,7 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(!byId('gpLines').children.length)addLine();else renumber();
         const group=groupOptions.get(next);
         byId('gpGroupHelp').textContent=group?(removed?'Items from the previous group were cleared. ':'')+'Only '+group.name+' items are available.': 'Select a group before choosing items.';
-        if(fillParty&&group){byId('PartyName').value=group.name;byId('PartyPhone').value=group.phone||'';byId('PartyAddress').value=group.address||'';selectedParty={name:group.name,phone:group.phone||'',address:group.address||''};}
+        if(fillParty&&group){byId('PartyName').value=group.name;byId('PartyPhone').value=group.phone||'';byId('PartyAddress').value=group.address||'';selectedParty={name:group.name,phone:group.phone||'',address:group.address||''};selectedPartyId=null;}
         dirty=true;
     }
     function inwardAmount(qty,price){
@@ -141,7 +141,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if(byId('gpLines').children.length>=100)return;
         const row=document.createElement('tr');row.dataset.lineId=String(line.id||0);row.dataset.itemId=line.itemId==null?'':String(line.itemId);row.dataset.groupId=String(line.itemGroupId??selectedGroupId??'');row.innerHTML=`<td class="gp-serial" data-label="Item"></td><td data-label="Description"><input class="gp-description" maxlength="300" aria-label="Item description" placeholder="Search selected group items" required value="${esc(line.description||'')}" /></td><td data-label="Packing Type"><select class="gp-packing" aria-label="Packing type"><option value="">None</option><option>3-Ply</option><option>5-Ply</option></select></td><td data-label="Packing Qty"><select class="gp-packing-qty" aria-label="Packing quantity"><option value="0">Select qty</option>${[100,50,30,20,10].map(q=>`<option value="${q}">${q}</option>`).join('')}</select></td><td data-label="Bundle Qty"><input class="gp-bundles" aria-label="Bundle quantity" type="number" min="0" max="100000000" step="1" value="${line.bundleQuantity??0}" /></td><td data-label="Open Ctn"><input class="gp-open" aria-label="Open cartons" type="number" min="0" max="100000000" step="1" value="${line.openCartonQuantity??0}" /></td><td data-label="Total Qty"><input class="gp-total" aria-label="Total quantity" type="number" min="0.001" max="100000000" step="0.001" value="${line.totalQuantity??0}" required /></td><td data-label="Unit"><select class="gp-unit" aria-label="Unit"><option value="pcs">PCS</option><option value="kg">KG</option><option value="in">Inches</option></select></td><td data-label="Unit Price"><input class="gp-price" aria-label="Unit price" type="number" min="0" max="100000000" step="0.0001" value="${line.unitPrice??''}" placeholder="Not recorded" /><small class="gp-price-unit"></small></td><td data-label="Remove"><button type="button" class="gp-button gp-danger gp-remove" aria-label="Remove item">×</button></td>`;
         const unitCell=row.querySelector('.gp-unit').closest('td');row.children[1].after(unitCell);
-        if(direction==='Outward')row.querySelector('.gp-price').closest('td').hidden=true;
         if(direction==='Inward'){
             for(const cls of ['.gp-packing','.gp-packing-qty','.gp-bundles','.gp-open'])row.querySelector(cls).closest('td').hidden=true;
             row.querySelector('.gp-total').closest('td').dataset.label='Net Weight / Quantity';
@@ -190,8 +189,8 @@ document.addEventListener('DOMContentLoaded', () => {
     async function initForm(){
         const today=new Date();byId('PassDate').value=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
-        picker(byId('PartyName'),'/GatePass/GetPartyOptions',partyTypes,option=>{if(option.groupId)chooseGroup(option.groupId);byId('PartyPhone').value=option.phone||'';byId('PartyAddress').value=option.address||'';selectedParty={name:option.name,phone:option.phone||'',address:option.address||''};});
-        byId('PartyName').addEventListener('input',()=>{if(selectedParty&&byId('PartyName').value!==selectedParty.name){if(byId('PartyPhone').value===selectedParty.phone)byId('PartyPhone').value='';if(byId('PartyAddress').value===selectedParty.address)byId('PartyAddress').value='';selectedParty=null;}});
+        picker(byId('PartyName'),'/GatePass/GetPartyOptions',partyTypes,option=>{if(option.groupId)chooseGroup(option.groupId);byId('PartyPhone').value=option.phone||'';byId('PartyAddress').value=option.address||'';selectedParty={name:option.name,phone:option.phone||'',address:option.address||''};selectedPartyId=String(option.key||'').startsWith('party-')?Number(String(option.key).slice(6)):null;});
+        byId('PartyName').addEventListener('input',()=>{if(selectedParty&&byId('PartyName').value!==selectedParty.name){if(byId('PartyPhone').value===selectedParty.phone)byId('PartyPhone').value='';if(byId('PartyAddress').value===selectedParty.address)byId('PartyAddress').value='';selectedParty=null;selectedPartyId=null;}});
         byId('gpAddLine').onclick=()=>{addLine();dirty=true;byId('gpLines').lastElementChild.querySelector('input').focus();};
         weights.forEach(k=>byId(k).addEventListener('input',netWeight));
         const arrival=byId('ArrivalAt'),departure=byId('DepartureAt');for(const input of [arrival,departure])input.addEventListener('input',()=>departure.setCustomValidity(arrival.value&&departure.value&&departure.value<arrival.value?'Departure must be on or after arrival.':''));
@@ -213,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
             revision=g.revision;branchId=g.branchId;byId('gpNumber').value=g.passNumber;byId('PassDate').value=g.passDate.split('T')[0];
             if(g.issuedBy&&![...byId('IssuedBy').options].some(o=>o.value===g.issuedBy))byId('IssuedBy').add(new Option(g.issuedBy+' (saved)',g.issuedBy));
             strings.forEach(k=>byId(k).value=g[camel(k)]||'');dates.forEach(k=>{byId(k).value=(g[camel(k)]||'').slice(0,19);originalDates[k]={display:byId(k).value,raw:g[camel(k)]};});weights.forEach(k=>byId(k).value=g[camel(k)]??'');previousDriver=g.driverName||'';
-            selectedParty={name:g.partyName,phone:g.partyPhone||'',address:g.partyAddress||''};
+            selectedParty={name:g.partyName,phone:g.partyPhone||'',address:g.partyAddress||''};selectedPartyId=g.partyId||null;
             selectedGroupId=g.groupId?String(g.groupId):null;
             byId('gpGroupId').required=Boolean(g.groupId);byId('gpGroupType').value=groupOptions.get(selectedGroupId)?.type||'';filterGroupOptions();byId('gpGroupId').value=selectedGroupId||'';
             byId('gpGroupHelp').textContent=g.groupId?'Only items from this saved group are available.':'This older pass has no saved group. Select a group before choosing additional items.';
@@ -223,7 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function save(event){
         event.preventDefault();if(busy)return;
         if(event.submitter?.id==='gpSaveSend'&&!await groupReady())return;
-        const model={id,revision,direction,groupId:selectedGroupId?Number(selectedGroupId):null,branchId:id?branchId:Number(document.getElementById('posBranch')?.value||1),passDate:byId('PassDate').value};
+        const model={id,revision,direction,groupId:selectedGroupId?Number(selectedGroupId):null,partyId:selectedPartyId,branchId:id?branchId:Number(document.getElementById('posBranch')?.value||1),passDate:byId('PassDate').value};
         strings.forEach(k=>model[camel(k)]=byId(k).value.trim()||null);dates.forEach(k=>model[camel(k)]=originalDates[k]?.display===byId(k).value?originalDates[k].raw:byId(k).value||null);weights.forEach(k=>model[camel(k)]=byId(k).value===''?null:Number(byId(k).value));
         model.lines=[...byId('gpLines').children].map(row=>({id:Number(row.dataset.lineId||0),itemId:row.dataset.itemId?Number(row.dataset.itemId):null,unitPrice:row.querySelector('.gp-price').value===''?null:Number(row.querySelector('.gp-price').value),description:row.querySelector('.gp-description').value.trim(),packingType:row.querySelector('.gp-packing').value||null,packingQuantity:Number(row.querySelector('.gp-packing-qty').value),bundleQuantity:Number(row.querySelector('.gp-bundles').value),openCartonQuantity:Number(row.querySelector('.gp-open').value),calculateFromBundles:direction==='Outward'&&row.querySelector('.gp-unit').value==='pcs'&&row.dataset.calculate==='true',totalQuantity:Number(row.querySelector('.gp-total').value),unit:row.querySelector('.gp-unit').value}));
         if(!model.partyName||model.lines.some(line=>!line.description)){const input=!model.partyName?byId('PartyName'):[...byId('gpLines').querySelectorAll('.gp-description')].find(el=>!el.value.trim());input.setCustomValidity('Enter a name or select a match.');input.reportValidity();input.addEventListener('input',()=>input.setCustomValidity(''),{once:true});return;}

@@ -68,7 +68,11 @@ public class ManufacturingFlowTests
         Assert.All(await db.ProductionConsumption.ToListAsync(),c=>Assert.True(c.IsEstimated));
         Assert.Equal("Completed",order.Status);Assert.Equal(1000,order.ProducedQty);
         Assert.IsType<OkObjectResult>(await Sales(db).Save(Sale()));Assert.Equal(900,await Qty(db,902));
-        var accounts=new AccountService(db); Assert.Equal(15000,(await accounts.GetOutstandingReportAsync("customer")).Single().Balance);
+        var accounts=new AccountService(db); Assert.Empty(await accounts.GetOutstandingReportAsync("customer"));   // the invoice posts nothing
+        // The Outward gate pass books the sale: 100 boxes at 150.
+        var pass=new GatePassController(db,null,Services(db).posting,Options.Create(new AccountingOptions())){ControllerContext=new ControllerContext{HttpContext=new DefaultHttpContext()}};
+        Assert.IsType<OkObjectResult>(await pass.Save(new GatePass{Direction="Outward",PartyId=901,PartyName="Customer",BranchId=1,PassDate=DateTime.Today,Lines=[new(){Description="Boxes",Unit="pcs",UnitPrice=150,TotalQuantity=100}]}));
+        Assert.Equal(15000,(await accounts.GetOutstandingReportAsync("customer")).Single().Balance);
         var controller=new AccountsController(db,accounts) {ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext()}};
         Assert.IsType<OkObjectResult>(await controller.SavePayment(new PartyPaymentRequest {PartyId=901,Amount=5000,Date=DateTime.Today,Direction="Receipt"}));
         Assert.Equal(10000,(await accounts.GetOutstandingReportAsync("customer")).Single().Balance);
@@ -117,11 +121,12 @@ public class ManufacturingFlowTests
         sheet.GlueItemId=null;await CostSheetCalculation.ValidateAndCalculateAsync(db,sheet); // Costing no longer requires inventory links.
     }
     [Theory] [InlineData(true)] [InlineData(false)]
-    public async Task CashSale_IsCleared_WithOrWithoutInvoiceGLPosting(bool gl)
+    public async Task SaleInvoice_PostsNoAccounts_WithOrWithoutGLPosting(bool gl)
     {
         using var db=Db();await Buy(db,902,200,100);Assert.IsType<OkObjectResult>(await Sales(db,gl).Save(Sale(1)));
         var accounts=new AccountService(db);Assert.Empty(await accounts.GetOutstandingReportAsync("customer"));
-        Assert.Equal(0,(await accounts.GetPartyStatementAsync(901,null,null)).Last().Balance);
+        Assert.Empty(await db.AccountLedger.Where(l=>l.PartyId==901).ToListAsync());Assert.Empty(await db.PaymentVoucher.Where(v=>v.PartyId==901).ToListAsync());
+        Assert.Null((await db.SaleInvoice.SingleAsync()).GLVoucherId);
     }
     [Fact] public async Task OpeningAndCreditPurchase_AppearOnceInDuesAndDatedStatement()
     {

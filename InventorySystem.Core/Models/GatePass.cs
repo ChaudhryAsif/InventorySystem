@@ -8,6 +8,8 @@ public class GatePass
     public DateTime PassDate { get; set; } = DateTime.Today;
     public int BranchId { get; set; } = 1;
     public int? GroupId { get; set; }
+    // Customer picked from the party list; a customer group pick is stored in GroupId instead.
+    public int? PartyId { get; set; }
     [Required, MaxLength(200)] public string PartyName { get; set; } = "";
     [MaxLength(500)] public string? PartyAddress { get; set; }
     [MaxLength(32)] public string? PartyPhone { get; set; }
@@ -35,6 +37,8 @@ public class GatePass
     public DateTime? CancelledUtc { get; set; }
     [MaxLength(100)] public string? CreatedBy { get; set; }
     public int Revision { get; set; } = 1;
+    // Double-entry voucher posted for this Outward pass; null when nothing was posted.
+    public int? GLVoucherId { get; set; }
     public List<GatePassLine> Lines { get; set; } = [];
     public string PassNumber => (Direction == "Inward" ? "IGP-" : "OGP-") + Id.ToString("D6");
 }

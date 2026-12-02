@@ -78,7 +78,7 @@
     <div class="rp-actions">
         @if (open) { <button id="recordBtn" class="ac-btn ac-btn-primary" onclick="recordProduction()">Record Batch &amp; Update Stock</button> }
         @if (Model.Status == "InProduction" && Model.ClosedShortUtc == null) { <button class="ac-btn ac-btn-outline" onclick="closeOrder()">Close order (no more batches)</button> }
-        @if (Model.ProducedQty - invoiced > 0 && Model.AgreedUnitPrice.HasValue) { <a class="ac-btn ac-btn-outline" target="@(popup ? "_top" : "_self")" href="/Sale/Index?productionOrderId=@Model.ProductionOrderId">Create Sale</a> }
+        @if (Model.ProducedQty - invoiced > 0 && Model.AgreedUnitPrice.HasValue) { }
         @if (!popup) { <a class="ac-btn ac-btn-outline" href="/Production/Index">Back to Orders</a> }
     </div>
     @if (batches.Count > 0)

@@ -80,6 +80,32 @@ namespace InventorySystem.Core.Services
             return voucherId;
         }
 
+        public async Task<int?> PostGatePassAsync(GatePass pass, int customerPartyId, decimal amount)
+        {
+            if (customerPartyId <= 0 || amount <= 0) return null;
+
+            var accounts = await GetAccountLookupAsync();
+            var voucher = new Voucher
+            {
+                VoucherType = "JV",
+                VoucherDate = pass.PassDate,
+                PartyId = customerPartyId,
+                ReferenceNo = $"GP-{pass.Id}",
+                Narration = $"Gate Pass {pass.PassNumber}",
+                BranchId = pass.BranchId,
+                CreatedBy = "system",
+                Details = new List<VoucherDetail>
+                {
+                    new VoucherDetail { AccountHeadId = accounts[TradeReceivables], PartyId = customerPartyId, Debit = amount },
+                    new VoucherDetail { AccountHeadId = accounts[Sales], Credit = amount }
+                }
+            };
+
+            var (success, message, voucherId) = await _accounts.SaveVoucherAsync(voucher);
+            if (!success) throw new InvalidOperationException(message);
+            return voucherId;
+        }
+
         public async Task<int?> PostPurchaseAsync(PurchaseInvoice invoice)
         {
             if (!int.TryParse(invoice.VendorID, out var vendorPartyId) || vendorPartyId <= 0)

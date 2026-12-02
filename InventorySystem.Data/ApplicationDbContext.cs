@@ -25,6 +25,7 @@ namespace InventorySystem.Data
         public DbSet<Items> Items => Set<Items>();
         public DbSet<GatePass> GatePasses => Set<GatePass>();
         public DbSet<GatePassLine> GatePassLines => Set<GatePassLine>();
+        public DbSet<SaleInvoiceGatePass> SaleInvoiceGatePasses => Set<SaleInvoiceGatePass>();
         public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
         public DbSet<RoleDashboardSection> RoleDashboardSections => Set<RoleDashboardSection>();
         public DbSet<WhatsAppDestination> WhatsAppDestinations => Set<WhatsAppDestination>();
@@ -142,7 +143,11 @@ namespace InventorySystem.Data
             modelBuilder.Entity<GatePass>().HasMany(g=>g.Lines).WithOne().HasForeignKey(l=>l.GatePassId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<GatePass>().Property(g=>g.Revision).IsConcurrencyToken();
             modelBuilder.Entity<GatePass>().HasIndex(g=>new { g.Direction, g.PassDate });
+            modelBuilder.Entity<GatePass>().HasIndex(g=>g.PartyId);
             modelBuilder.Entity<AdminAuditLog>().HasIndex(l=>l.CreatedUtc);
+            modelBuilder.Entity<SaleInvoice>().HasIndex(s=>s.GatePassId);
+            modelBuilder.Entity<SaleInvoiceGatePass>().HasIndex(l=>l.SaleId);
+            modelBuilder.Entity<SaleInvoiceGatePass>().HasIndex(l=>l.GatePassId);
             modelBuilder.Entity<RoleDashboardSection>().HasIndex(s=>new{s.RoleId,s.SectionCode}).IsUnique();
             modelBuilder.Entity<RoleDashboardSection>().HasOne<Role>().WithMany().HasForeignKey(s=>s.RoleId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<WhatsAppDestination>().HasIndex(d=>d.DocumentType).IsUnique();

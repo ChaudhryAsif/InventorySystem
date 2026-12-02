@@ -81,7 +81,7 @@ public class ClientOctober21Tests
         var count=await db.MenuItems.CountAsync();await ClientWorkflowMenuSeeder.ApplyAsync(db);Assert.Equal(count,await db.MenuItems.CountAsync());
         Assert.Single(await db.Permissions.Where(p=>p.Code=="GatePass.View").ToListAsync());
     }
-    private static GatePass Pass(string direction)=>new(){Direction=direction,BranchId=1,PartyName="QA Party",PartyAddress="Lahore",PartyPhone="03001234567",VehicleName="Truck",VehicleNumber="ABC-123",DriverName="QA Driver",DriverPhone="03007654321",TransportCompany="QA Transport",BiltyNumber="BLT-1",ArrivalAt=DateTime.Today.AddHours(9),DepartureAt=DateTime.Today.AddHours(10),GrossWeightKg=1500,TareWeightKg=500,NetWeightKg=999,IssuedBy="Store",DriverSignature="Driver",GateKeeper="Guard",ReceivedBy="Receiver",ReceiverReference="REF-1",Remarks="QA pass",Lines=[new(){Description="Cartons",PackingType="3-Ply",PackingQuantity=50,BundleQuantity=2,TotalQuantity=100,Unit="pcs"}]};
+    private static GatePass Pass(string direction)=>new(){Direction=direction,BranchId=1,PartyId=1,PartyName="QA Party",PartyAddress="Lahore",PartyPhone="03001234567",VehicleName="Truck",VehicleNumber="ABC-123",DriverName="QA Driver",DriverPhone="03007654321",TransportCompany="QA Transport",BiltyNumber="BLT-1",ArrivalAt=DateTime.Today.AddHours(9),DepartureAt=DateTime.Today.AddHours(10),GrossWeightKg=1500,TareWeightKg=500,NetWeightKg=999,IssuedBy="Store",DriverSignature="Driver",GateKeeper="Guard",ReceivedBy="Receiver",ReceiverReference="REF-1",Remarks="QA pass",Lines=[new(){Description="Cartons",PackingType="3-Ply",PackingQuantity=50,BundleQuantity=2,TotalQuantity=100,Unit="pcs"}]};
     [Theory]
     [InlineData("Save",0,"Create")][InlineData("Save",42,"Edit")][InlineData("Cancel",42,"Edit")][InlineData("Delete",42,"Delete")]
     public async Task GatePassAdminPermissionsPassTheRealOperationFilter(string action,int id,string verb)
@@ -117,7 +117,7 @@ public class ClientOctober21Tests
     [Theory][InlineData("Inward")][InlineData("Outward")]
     public async Task GatePassCreateReadUpdatePrintCancelAndFiltersPreserveAllData(string direction)
     {
-        using var db=Db();var c=new GatePassController(db){ControllerContext=new(){HttpContext=Http()}};var model=Pass(direction);
+        using var db=Db();db.Parties.Add(new(){PartyId=1,PartyName="QA Party",PartyType="both",Status="active"});db.SaveChanges();var c=new GatePassController(db){ControllerContext=new(){HttpContext=Http()}};var model=Pass(direction);
         Assert.IsType<OkObjectResult>(await c.Save(model));var saved=await db.GatePasses.Include(g=>g.Lines).SingleAsync();
         Assert.Equal(1000,saved.NetWeightKg);Assert.Equal("ABC-123",saved.VehicleNumber);Assert.Equal("BLT-1",saved.BiltyNumber);Assert.Equal("REF-1",saved.ReceiverReference);Assert.Equal("QA Admin",saved.CreatedBy);Assert.Equal(100,Assert.Single(saved.Lines).TotalQuantity);
         Assert.Equal(saved.Id,Data(await c.GetById(saved.Id)).GetProperty("Id").GetInt32());Assert.IsType<ViewResult>(await c.Print(saved.Id));

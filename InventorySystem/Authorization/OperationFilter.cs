@@ -163,7 +163,8 @@ public sealed class OperationFilter(ApplicationDbContext db, IPermissionService 
         if (!write) return action == "Edit" && controller is "Production";
         return action == "Update" || action == "Save" && controller != "Production" && controller != "CostSheet" && arguments.Any(HasExistingId);
     }
-    private static bool HasExistingId(object? value) => value is GatePass { Id: > 0 } || value != null && new[] { "ItemID", "CategoryId", "PartyId", "CostSheetId", "VoucherId", "AccountHeadId", "EmployeeId", "SalarySlipId" }
+    // A gate pass carries its customer's PartyId, so only its own Id says it is a saved record.
+    private static bool HasExistingId(object? value) => value is GatePass g ? g.Id > 0 : value != null && new[] { "ItemID", "CategoryId", "PartyId", "CostSheetId", "VoucherId", "AccountHeadId", "EmployeeId", "SalarySlipId" }
         .Any(name => value.GetType().GetProperty(name)?.GetValue(value) is object id && long.TryParse(id.ToString(), out var n) && n > 0);
     private static bool Succeeded(IActionResult? result)
     {

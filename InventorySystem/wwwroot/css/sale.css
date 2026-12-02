@@ -48,6 +48,8 @@
     display: flex;
     flex-direction: column;
 }
+/* A hidden form group must stay hidden despite the flex rule above. */
+.form-group[hidden] { display: none; }
 
 .form-label {
     margin-bottom: 0.5rem;
@@ -735,3 +737,7 @@ textarea.form-control {
     .item-lookup-icon:hover {
         background: #1e4159;
     }
+
+/* Quantity box and remove button in the item popup table */
+.picked-qty { width: 90px; padding: .2rem .3rem; }
+.picked-remove { border: 0; background: #dc2626; color: #fff; border-radius: 4px; cursor: pointer; padding: .1rem .4rem; }

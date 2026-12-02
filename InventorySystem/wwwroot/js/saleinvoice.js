@@ -23,10 +23,15 @@ let selectedItem  = null;
 let allItems      = [];
 let currentRow    = null;
 let editId        = null;   // set when editing an existing invoice (?id=)
-let productionOrders = [];
-let linkedProductionOrder = null;
+// Production orders can no longer be chosen here; an old invoice made from one keeps its link when saved.
 let savedProductionOrderId = null;
-let orderSelectionVersion = 0;
+let gatePasses = [];
+// Gate passes on this invoice ({id, number}); any number of passes can be added.
+let linkedPasses = [];
+// Any sale may take stock below zero; the user confirms a warning when it does.
+const allowShortStock = true;
+const gatePassMode = () => linkedPasses.length > 0;
+const passNumbers = () => linkedPasses.map(p => p.number).join(', ');
 
 // ── Init ────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async function () {
@@ -34,11 +39,10 @@ window.addEventListener('DOMContentLoaded', async function () {
     if (id) {
         editId = parseInt(id);
         await loadInvoiceForEdit(editId);
-        await loadProductionOrders(savedProductionOrderId, true);
+        showGatePassBox(gatePassMode() ? 'Made from gate pass ' + passNumbers() + '. Stock may go below zero.' : '');
     } else {
         addNewRow();
         loadNextInvoiceNumber();
-        await loadProductionOrders(new URLSearchParams(location.search).get('productionOrderId'));
     }
 });
 
@@ -49,6 +53,7 @@ async function loadInvoiceForEdit(id) {
         if (!res.ok) { await alertDialog('Invoice not found.', { type: 'error' }); window.location.href = '/Sale/List'; return; }
         const inv = await res.json();
         savedProductionOrderId = inv.productionOrderId || null;
+        linkedPasses = (inv.gatePasses || []).map(p => ({ id: p.id, number: p.number }));
 
         const header = document.querySelector('.page-header h2');
         if (header) header.textContent = '✏️ Edit Sale Invoice #' + inv.saleId;
@@ -58,6 +63,7 @@ async function loadInvoiceForEdit(id) {
         if (inv.saleDate) document.getElementById('invoiceDate').value = inv.saleDate;
         if (document.getElementById("posBranch")) document.getElementById("posBranch").value = inv.branchID || 1;
         document.getElementById('paymentMode').value  = (inv.paymentMode ?? 0).toString();
+        document.getElementById('paymentModeGroup').hidden = false;
 
         document.getElementById('hftxtCustomerId').value = inv.customerID || '';
         customerGroupId=inv.customerGroupId??null;
@@ -84,10 +90,11 @@ async function loadInvoiceForEdit(id) {
             row.cells[3].querySelector('input').value = avail;
             const qtyInput = row.cells[4].querySelector('input');
             qtyInput.value = it.quantity;
-            qtyInput.max   = avail;
+            if (!allowShortStock) qtyInput.max = avail;
             row.cells[5].querySelector('input').value = parseFloat(it.salePrice || 0).toFixed(2);
             row.cells[6].querySelector('input').value = it.discPer || 0;
             setSaleUnit(row,it.stockUnit);
+            if (gatePassMode()) row.dataset.fromPass = '1';
             calculateRowTotal(row);
         });
         if ((inv.items || []).length === 0) addNewRow();
@@ -104,7 +111,6 @@ async function loadInvoiceForEdit(id) {
 document.getElementById('addRowBtn').addEventListener('click', addNewRow);
 
 function addNewRow() {
-    if (linkedProductionOrder && document.getElementById('itemsBody').rows.length > 0) return;
     rowCounter++;
     const tbody = document.getElementById('itemsBody');
     const newRow = document.createElement('tr');
@@ -169,14 +175,14 @@ function calculateRowTotal(row) {
     let qty = parseFloat(qtyInput.value) || 0;
 
     // ── Clamp qty to available stock ──────────────────────────────────────
-    if (avail > 0 && qty > avail) {
+    if (!allowShortStock && avail > 0 && qty > avail) {
         qty = avail;
         qtyInput.value = avail;
         qtyInput.style.outline = '2px solid #dc3545';
         qtyInput.title = `⚠️ Max available stock: ${avail}`;
     } else {
         qtyInput.style.outline = '';
-        qtyInput.title = avail > 0 ? `Max available: ${avail}` : '';
+        qtyInput.title = avail > 0 && !allowShortStock ? `Max available: ${avail}` : '';
     }
 
     const price = parseFloat(row.cells[5].querySelector('input').value) || 0;
@@ -235,12 +241,10 @@ function resetForm() {
     if (window.posMarkSaved) window.posMarkSaved();
     editId = null;
     savedProductionOrderId = null;
-    linkedProductionOrder = null;
+    linkedPasses = [];
+    document.getElementById('btnCustomerAccount').disabled = false;
+    showGatePassBox('');
     document.querySelector('#saleForm button[type="submit"]').disabled = false;
-    document.getElementById('productionOrderSelect').disabled = false;
-    document.getElementById('productionOrderSelect').value = '';
-    document.getElementById('productionOrderInfo').textContent = 'Normal sale. Select an order to load agreed pricing.';
-    setOrderLocks(false);
     const header = document.querySelector('.page-header h2');
     if (header) header.textContent = '🛒 Sale Invoice';
     document.getElementById('refNo').value           = '';
@@ -250,6 +254,7 @@ function resetForm() {
     document.getElementById('customerDetails').value = '';
     document.getElementById('remarks').value         = '';
     document.getElementById('paymentMode').selectedIndex = 0;
+    document.getElementById('paymentModeGroup').hidden = true;
 
     selectedCustomer = null;customerGroupId=null;itemLookupVersion++;
 
@@ -265,92 +270,185 @@ function resetForm() {
     calculateTotals();
     updateCashChange();
     loadNextInvoiceNumber();
-    loadProductionOrders();
 }
 
-async function loadProductionOrders(selectedId = null, preserveLines = false) {
-    const version = ++orderSelectionVersion;
-    const select = document.getElementById('productionOrderSelect');
-    select.disabled = true;
+// Shows the linked gate pass above the form; the customer is fixed by the pass until it is removed.
+function showGatePassBox(text) {
+    document.getElementById('gatePassBox').hidden = !gatePassMode();
+    if (text !== undefined) document.getElementById('gatePassInfo').textContent = text;
+    document.getElementById('btnCustomerAccount').disabled = gatePassMode();
+}
+
+// Status line inside the item popup: shows what was just added, so it is clear the popup keeps taking items.
+function popupStatus(text) { const el = document.getElementById('itemPopupStatus'); if (el) el.textContent = text || ''; }
+
+// Dropdown 1 of the item popup: the customer's open gate passes.
+async function loadGatePassOptions(customer, version) {
+    const select = document.getElementById('categoryFilter');
+    select.replaceChildren(new Option('Gate pass (optional)', ''));
+    gatePasses = [];
     try {
-        const response = await fetch('/Sale/GetProductionOrders' + (editId ? '?saleId=' + editId : ''));
+        const response = await fetch('/Sale/GetGatePasses?customer=' + encodeURIComponent(customer) + (editId ? '&saleId=' + editId : ''));
         const data = await response.json();
-        if (!response.ok || !data.success) throw new Error('Orders could not be loaded.');
-        if (version !== orderSelectionVersion) return;
-        productionOrders = data.orders || [];
-        select.replaceChildren(new Option('Normal sale — no production order', ''));
-        for (const order of productionOrders) {
-            select.add(new Option(`#${order.productionOrderId} — ${order.customerName} — ${order.itemName} — ${order.remainingQuantity} boxes remaining`, order.productionOrderId));
-        }
-        if (selectedId) {
-            select.value = String(selectedId);
-            if (!select.value) throw new Error('This order is unavailable or fully invoiced. Review its status and remaining quantity.');
-            await selectProductionOrder(preserveLines);
-        }
-    } catch (error) {
-        document.getElementById('productionOrderInfo').textContent = error.message + ' Refresh the page before invoicing an order.';
-        // Preserve the stored link even if lookup fails; never silently convert an edit into a normal sale.
-        if (savedProductionOrderId) document.querySelector('#saleForm button[type="submit"]').disabled = true;
-    } finally {
-        if (version === orderSelectionVersion) select.disabled = !!savedProductionOrderId;
-    }
+        if (version !== itemLookupVersion) return;
+        // No permission to read gate passes: the dropdown stays empty.
+        if (response.status === 403) return;
+        if (!response.ok || !data.success) { select.add(new Option('Gate passes could not be loaded', '')); select.options[1].disabled = true; return; }
+        gatePasses = data.passes || [];
+        if (!gatePasses.length) { select.add(new Option('No open gate pass for this customer', '')); select.options[1].disabled = true; return; }
+        for (const p of gatePasses) select.add(new Option(p.passNumber + ' — ' + p.passDate + ' — ' + p.lines.length + ' item(s)' + (p.invoiceCount ? ' — invoiced ' + p.invoiceCount + 'x' : ''), p.id));
+    } catch (error) { select.add(new Option('Gate passes could not be loaded', '')); select.options[1].disabled = true; }
 }
 
-function setOrderLocks(locked) {
-    document.getElementById('btnCustomerAccount').disabled = locked;
-    document.getElementById('addRowBtn').disabled = locked;
-    document.getElementById('scanInput').disabled = locked;
-    for (const id of ['gstPercent','freight','otherExp','discPercent']) document.getElementById(id).readOnly = locked;
-    document.querySelectorAll('#itemsBody .item-lookup-icon, #itemsBody .btn-remove').forEach(b => b.disabled = locked);
-    document.querySelectorAll('#itemsBody input[data-field="price"], #itemsBody input[data-field="disc"]').forEach(i => i.readOnly = locked);
+// Picks wait in the popup table until Select Item; nothing reaches the invoice before that.
+// One row per item: { item, line, pass, qty }; pass and line are set for rows that came from a gate pass.
+let pickedRows = [];
+
+// Picking a gate pass lists its items in the popup table, one row per item.
+async function onGatePassPick() {
+    const select = document.getElementById('categoryFilter');
+    const pass = gatePasses.find(p => String(p.id) === select.value);
+    select.value = '';
+    if (!pass) return;
+    // Adding the same pass twice would double its quantities, so only that case is refused.
+    if (linkedPasses.some(p => p.id === pass.id)) { popupStatus('Gate pass ' + pass.passNumber + ' is already added to this invoice.'); return; }
+    if (pickedRows.some(r => r.pass?.id === pass.id)) { popupStatus('Gate pass ' + pass.passNumber + ' is already in the list.'); return; }
+    for (const line of pass.lines) pickedRows.push({ pass, line: { ...line }, qty: Number(line.quantity) });
+    renderPicked();
+    popupStatus('Gate pass ' + pass.passNumber + ': ' + pass.lines.length + ' item(s) listed. Remove any you do not want, add more items, then press Select Item.');
 }
 
-async function selectProductionOrder(preserveLines = false) {
-    const select = document.getElementById('productionOrderSelect');
-    const order = productionOrders.find(o => String(o.productionOrderId) === select.value);
-    const previous = linkedProductionOrder;
-    const hasItems = [...document.querySelectorAll('#itemsBody tr')].some(row => row.cells[1].querySelector('input').value);
-    if (!preserveLines && hasItems && previous?.productionOrderId !== order?.productionOrderId) {
-        if (!await confirmDialog('Changing the production order will replace the customer, items, quantities and pricing in this unsaved invoice. Continue?')) {
-            select.value = previous ? String(previous.productionOrderId) : ''; return;
-        }
+function renderPicked() {
+    const body = document.getElementById('itemTableBody');
+    body.replaceChildren();
+    if (!pickedRows.length) {
+        const tr = document.createElement('tr'); const td = document.createElement('td');
+        td.colSpan = 6; td.style.cssText = 'text-align:center;padding:2rem;'; td.textContent = 'Nothing added yet. Choose a gate pass or an item above.';
+        tr.appendChild(td); body.appendChild(tr);
     }
-    linkedProductionOrder = order || null;
-    if (!order) {
-        setOrderLocks(false);
-        document.getElementById('productionOrderInfo').textContent = 'Normal sale. Select an order to load agreed pricing.';
-        if (!preserveLines) {
-            document.getElementById('itemsBody').replaceChildren(); rowCounter = 0; addNewRow();
-            document.getElementById('hftxtCustomerId').value = '';customerGroupId=null;itemLookupVersion++;
-            document.getElementById('customerAccount').value = '';
-            document.getElementById('customerDetails').value = '';
-            for (const id of ['gstPercent','freight','otherExp','discPercent']) document.getElementById(id).value = 0;
-            calculateTotals();
+    for (const row of pickedRows) {
+        const fromPass = !!row.pass;
+        const name = fromPass ? (row.line.itemName || row.line.description || 'Item') + (row.line.itemId ? '' : ' (pick the item on the invoice)') : row.item.itemName;
+        const price = fromPass ? Number(row.line.price || 0) : Number(row.item.salePrice) || 0;
+        const qty = document.createElement('input');
+        qty.type = 'number'; qty.min = '0'; qty.step = (fromPass ? row.line.unit : row.item.stockUnit) === 'pcs' ? '1' : '0.001'; qty.value = row.qty; qty.className = 'picked-qty';
+        qty.oninput = () => { row.qty = parseFloat(qty.value) || 0; };
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'picked-remove'; remove.textContent = '✖'; remove.title = 'Remove';
+        remove.onclick = () => { pickedRows = pickedRows.filter(r => r !== row); renderPicked(); };
+        const tr = document.createElement('tr');
+        for (const c of [fromPass ? (row.line.itemId ?? '-') : row.item.itemID, name, qty, price.toFixed(2), fromPass ? row.pass.passNumber : 'Added', remove]) {
+            const td = document.createElement('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td);
         }
-        return;
+        body.appendChild(tr);
     }
-    document.getElementById('hftxtCustomerId').value = order.customerId;
-    const groupResponse=await fetch('/Sale/GetCustomerGroup?customer='+encodeURIComponent(order.customerId));const groupResult=await groupResponse.json();customerGroupId=groupResult.groupId??null;
-    document.getElementById('customerAccount').value = order.customerName || '';
-    document.getElementById('customerDetails').value = order.customerReference ? 'Customer reference: ' + order.customerReference : '';
-    if (document.getElementById('posBranch')) document.getElementById('posBranch').value = order.branchId;
-    document.getElementById('gstPercent').value = order.agreedGstPercent;
-    for (const id of ['freight','otherExp','discPercent']) document.getElementById(id).value = 0;
-    if (!preserveLines) {
-        document.getElementById('itemsBody').replaceChildren(); rowCounter = 0; addNewRow();
-        const row = document.querySelector('#itemsBody tr');setSaleUnit(row,"pcs");
-        row.cells[1].querySelector('input').value = order.finishedItemId;
-        row.cells[2].querySelector('input').value = order.itemName;
-        row.cells[3].querySelector('input').value = order.availableStock;
-        const qty = row.cells[4].querySelector('input');
-        qty.value = Math.max(0, Math.min(order.remainingQuantity, order.availableStock));
-        qty.max = order.remainingQuantity; qty.step = '1';
-        row.cells[5].querySelector('input').value = Number(order.agreedUnitPrice).toFixed(2);
-        row.cells[6].querySelector('input').value = 0;
+    document.getElementById('selectItemBtn').disabled = !pickedRows.length;
+}
+
+function clearPicked() { pickedRows = []; renderPicked(); }
+
+// Select Item: moves every row of the popup table onto the invoice.
+async function confirmPicked() {
+    if (!pickedRows.length) return;
+    if (pickedRows.some(r => !(r.qty > 0))) { popupStatus('Enter a quantity above zero for every row, or remove the row.'); return; }
+    // A gate pass is linked only through the rows still in the list.
+    const byPass = new Map();
+    for (const r of pickedRows.filter(r => r.pass)) {
+        r.line.quantity = r.qty;
+        if (!byPass.has(r.pass.id)) byPass.set(r.pass.id, { pass: r.pass, lines: [] });
+        byPass.get(r.pass.id).lines.push(r.line);
+    }
+    for (const { pass, lines } of byPass.values()) addGatePassLines({ ...pass, lines });
+    for (const { item, qty } of pickedRows.filter(r => !r.pass)) {
+        const same = rowWithItem(item.itemID);
+        if (same) { const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + qty; calculateRowTotal(same); continue; }
+        const row = freeRow(); fillRowWithItem(row, item);
+        row.cells[4].querySelector('input').value = qty; calculateRowTotal(row);
+    }
+    updateRowNumbers();
+    calculateTotals();
+    closeItemModal();
+    document.getElementById('scanInput')?.focus();
+}
+
+// First row with no item and not held for a gate pass line; a new row when none is free.
+function freeRow() {
+    let row = [...document.querySelectorAll('#itemsBody tr')].find(r => !r.cells[1].querySelector('input').value && !r.dataset.fromPass);
+    if (!row) { addNewRow(); row = document.querySelector('#itemsBody tr:last-child'); }
+    return row;
+}
+
+function rowWithItem(itemId) {
+    return [...document.querySelectorAll('#itemsBody tr')].find(r => r.cells[1].querySelector('input').value == itemId);
+}
+
+// Adds the pass's lines next to any items already on the invoice.
+function addGatePassLines(pass) {
+    linkedPasses.push({ id: pass.id, number: pass.passNumber });
+    if (document.getElementById('posBranch')) document.getElementById('posBranch').value = pass.branchId;
+    if (!document.getElementById('refNo').value) document.getElementById('refNo').value = pass.passNumber;
+    const noItem = [];
+    for (const line of pass.lines) {
+        const same = line.itemId && rowWithItem(line.itemId);
+        if (same) {
+            const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + Number(line.quantity); calculateRowTotal(same);
+            continue;
+        }
+        const row = freeRow();
+        row.dataset.fromPass = '1';
+        setSaleUnit(row, line.unit);
+        row.cells[3].querySelector('input').value = line.availStock;
+        const qty = row.cells[4].querySelector('input'); qty.value = line.quantity; qty.removeAttribute('max');
+        row.cells[5].querySelector('input').value = Number(line.price || 0).toFixed(2);
+        if (line.itemId) {
+            row.cells[1].querySelector('input').value = line.itemId;
+            row.cells[2].querySelector('input').value = line.itemName || line.description || '';
+        } else {
+            row.cells[2].querySelector('input').placeholder = 'Pick item for: ' + line.description;
+            noItem.push({ row, description: line.description });
+        }
         calculateRowTotal(row);
     }
-    document.getElementById('productionOrderInfo').textContent = `Order #${order.productionOrderId}: agreed price ${Number(order.agreedUnitPrice).toFixed(2)} per box before GST; GST ${order.agreedGstPercent}%; ${order.remainingQuantity} boxes remaining to invoice. Customer reference: ${order.customerReference || '—'}. Price, customer and item are fixed for this order-linked sale.`;
-    setOrderLocks(true);
+    updateRowNumbers();
+    showGatePassBox('Gate pass ' + passNumbers() + ' added (last: ' + pass.passNumber + ', ' + pass.lines.length + ' line(s)). '
+        + (noItem.length ? 'Pick an item for row ' + noItem.map(n => n.row.cells[0].textContent + ' (' + n.description + ')').join(', ') + '. ' : '') + 'Stock may go below zero.');
+    calculateTotals();
+}
+
+// Dropdown 2 of the item popup: the customer's items; the search box narrows the list.
+function loadItemPicker() {
+    const select = document.getElementById('itemPickSelect');
+    const term = (document.getElementById('itemSearchInput')?.value || '').trim().toLowerCase();
+    select.replaceChildren(new Option('All items of this customer', ''));
+    for (const i of allItems) {
+        if (term && !(i.itemName.toLowerCase().includes(term) || (i.barcode || '').toLowerCase().includes(term) || (i.categoryName || '').toLowerCase().includes(term))) continue;
+        select.add(new Option(i.itemName, i.itemID));
+    }
+}
+
+async function onItemPick() {
+    const select = document.getElementById('itemPickSelect');
+    const item = allItems.find(i => String(i.itemID) === select.value);
+    select.value = '';
+    if (item) addItemFromPopup(item);
+}
+
+// Adds the item as a row of the popup table; it reaches the invoice on Select Item.
+function addItemFromPopup(item) {
+    if (item.itemType !== 'FinishedGoods' || customerGroupId && item.categoryID !== customerGroupId) { popupStatus('This item is not in the customer group.'); return; }
+    if (pickedRows.some(r => (r.pass ? r.line.itemId : r.item.itemID) == item.itemID)) { popupStatus('"' + item.itemName + '" is already in the list. Change its quantity there.'); return; }
+    pickedRows.push({ item, qty: 1 });
+    renderPicked();
+    popupStatus('Added: ' + item.itemName + '. Add more, or press Select Item.');
+}
+
+async function unlinkGatePass() {
+    if (!await confirmDialog('Remove the gate pass items (' + passNumbers() + ') from this invoice?')) return;
+    linkedPasses = [];
+    document.querySelectorAll('#itemsBody tr[data-from-pass]').forEach(r => r.remove());
+    if (!document.querySelector('#itemsBody tr')) addNewRow();
+    updateRowNumbers();
+    showGatePassBox('');
     calculateTotals();
 }
 
@@ -374,12 +472,14 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
     const rows = document.querySelectorAll('#itemsBody tr');
     let hasValidItem = false;
     const stockErrors = [];
+    const missingItems = [];
 
     rows.forEach(row => {
         const itemName = row.cells[2].querySelector('input').value;
         const avail    = parseFloat(row.cells[3].querySelector('input').value) || 0;
         const qty      = parseFloat(row.cells[4].querySelector('input').value) || 0;
 
+        if (gatePassMode() && !row.cells[1].querySelector('input').value && qty > 0) missingItems.push(row.cells[0].textContent);
         if (itemName && qty > 0) {
             hasValidItem = true;
             if (qty > avail) {
@@ -388,15 +488,21 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
         }
     });
 
+    if (missingItems.length > 0) {
+        await alertDialog('Pick an item for row ' + missingItems.join(', ') + ' before saving.', { type: 'warning' });
+        return;
+    }
+
     if (!hasValidItem) {
         await alertDialog('Please add at least one item with quantity!', { type: 'warning' });
         return;
     }
 
-    if (stockErrors.length > 0) {
+    if (stockErrors.length > 0 && !allowShortStock) {
         await alertDialog('⚠️ Insufficient stock:\n\n' + stockErrors.join('\n'));
         return;
     }
+    if (stockErrors.length > 0 && !await confirmDialog('Stock will go below zero for:\n\n' + stockErrors.join('\n') + '\n\nSave the invoice anyway?')) return;
 
     // Build items array (skip empty rows)
     const items = [];
@@ -418,7 +524,9 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
 
     const payload = {
         SaleId:      editId,
-        ProductionOrderId: linkedProductionOrder?.productionOrderId || savedProductionOrderId || null,
+        ProductionOrderId: savedProductionOrderId || null,
+        GatePassId:  linkedPasses[0]?.id || null,
+        GatePassIds: linkedPasses.map(p => p.id),
         SaleDate:    document.getElementById('invoiceDate').value,
         CustomerID:  customerId,
         BranchID:    Number(document.getElementById("posBranch")?.value || 1),
@@ -586,7 +694,8 @@ document.getElementById('customerModal').addEventListener('click', function (e) 
 });
 
 // ── Item modal ──────────────────────────────────────────────────────────────
-function openItemLookup(button) {
+async function openItemLookup(button) {
+    if (!document.getElementById('hftxtCustomerId').value) { await alertDialog('Select the customer account first.'); return; }
     currentRow = button.closest('tr');
     document.getElementById('itemModal').classList.add('show');
     loadItems();
@@ -596,85 +705,29 @@ function closeItemModal() {
     document.getElementById('itemModal').classList.remove('show');
     itemLookupVersion++;selectedItem = null;
     currentRow   = null;
-    document.getElementById('selectItemBtn').disabled = true;
+    clearPicked();
     document.querySelectorAll('#itemTableBody tr').forEach(r => r.classList.remove('selected'));
 }
 
 async function loadItems() {
-    allItems=[];document.getElementById('categoryFilter').replaceChildren(new Option('All Groups — Finished Goods',''));
+    allItems=[];document.getElementById('categoryFilter').replaceChildren(new Option('Gate pass (optional)',''));document.getElementById('itemPickSelect').replaceChildren(new Option('All items of this customer',''));popupStatus('');
     const version=++itemLookupVersion,customer=document.getElementById('hftxtCustomerId').value,tbody=document.getElementById('itemTableBody');
-    tbody.innerHTML='<tr><td colspan="7">Loading selected group items…</td></tr>';selectedItem=null;document.getElementById('selectItemBtn').disabled=true;
+    clearPicked();selectedItem=null;
     try{
-        if(!customer)throw new Error('Select a Finished Goods customer group first.');
+        if(!customer)throw new Error('Select the customer account first.');
+        loadGatePassOptions(customer,version);
         let page=1,items=[],data;do{const url='/Sale/GetItemOptions?customer='+encodeURIComponent(customer)+'&branchId='+encodeURIComponent(document.getElementById('posBranch')?.value||1)+'&page='+page++;
             const response=await fetch(url);data=await response.json();if(!response.ok||!data.success)throw new Error(data.message||'Items unavailable');items.push(...data.items);
         }while(data.items.length&&items.length<data.totalCount);
         if(version!==itemLookupVersion||customer!==document.getElementById('hftxtCustomerId').value||!document.getElementById('itemModal').classList.contains('show'))return;
-        allItems=items;loadCategories(items);filterItems();
-    }catch(e){if(version===itemLookupVersion)tbody.innerHTML='<tr><td colspan="7">'+escapeHtml(e.message)+'</td></tr>';}
+        allItems=items;loadItemPicker();
+    }catch(e){if(version===itemLookupVersion)popupStatus(e.message);}
 }
 function setSaleUnit(row,unit){
     row.dataset.unit=['kg','pcs','in'].includes(unit)?unit:'';const input=row.cells[4].querySelector('input');input.step=unit==='pcs'?'1':'0.001';
     if(row.querySelector('.sale-unit'))row.querySelector('.sale-unit').textContent=row.dataset.unit.toUpperCase();
 }
 
-function loadCategories(items) {
-    const categoryFilter = document.getElementById('categoryFilter');
-    const categories = [...new Set(items.map(i => i.categoryName).filter(Boolean))].sort();
-
-    categoryFilter.innerHTML = '<option value="">All Groups — Finished Goods</option>';
-    categories.forEach(cat => {
-        const option = document.createElement('option');
-        option.value = option.textContent = cat;
-        categoryFilter.appendChild(option);
-    });
-}
-
-function displayItems(items) {
-    selectedItem=null;document.getElementById('selectItemBtn').disabled=true;
-    const tbody      = document.getElementById('itemTableBody');
-    const emptyState = document.getElementById('itemEmptyState');
-
-    if (items.length === 0) { showItemEmptyState(); return; }
-
-    emptyState.style.display = 'none';
-    tbody.innerHTML = '';
-
-    items.forEach(item => {
-        const stock = item.currentStock || 0;
-        let stockBadge;
-        if (stock > 50)     stockBadge = `<span class="stock-badge stock-badge-high">${stock}</span>`;
-        else if (stock > 0) stockBadge = `<span class="stock-badge stock-badge-low">${stock}</span>`;
-        else                stockBadge = `<span class="stock-badge stock-badge-out">${stock}</span>`;
-
-        const row = document.createElement('tr');
-        row.innerHTML = `
-            <td>${item.itemID}</td>
-            <td><img src="${item.imageUrl || NO_IMAGE_PLACEHOLDER}" class="item-image-thumb" alt="Item"></td>
-            <td>${escapeHtml(item.itemName)}</td>
-            <td>${escapeHtml(item.categoryName)}</td>
-            <td>${escapeHtml(item.barcode || '-')}</td>
-            <td>${parseFloat(item.salePrice).toFixed(2)}</td>
-            <td>${stockBadge}</td>
-        `;
-        row.addEventListener('click', function () {
-            selectItemRow(this, item);
-        });
-        tbody.appendChild(row);
-    });
-}
-
-function showItemEmptyState() {
-    document.getElementById('itemTableBody').innerHTML = '';
-    document.getElementById('itemEmptyState').style.display = 'block';
-}
-
-function selectItemRow(row, item) {
-    document.querySelectorAll('#itemTableBody tr').forEach(r => r.classList.remove('selected'));
-    row.classList.add('selected');
-    selectedItem = item;
-    document.getElementById('selectItemBtn').disabled = false;
-}
 
 async function selectItem() {
     if (!selectedItem || !currentRow) return;
@@ -693,57 +746,28 @@ async function selectItem() {
         }
     }
 
-    // ── Populate the row ──────────────────────────────────────────────────
-    setSaleUnit(currentRow,selectedItem.stockUnit);
-    const avail = selectedItem.currentStock ?? 0;
-    const qtyInput = currentRow.cells[4].querySelector('input');
-
-    currentRow.cells[1].querySelector('input').value = selectedItem.itemID;
-    currentRow.cells[2].querySelector('input').value = selectedItem.itemName;
-    currentRow.cells[3].querySelector('input').value = avail;
-    currentRow.cells[5].querySelector('input').value = parseFloat(selectedItem.salePrice).toFixed(2);
-
-    // Set hard limit on the qty input
-    qtyInput.max = avail;
-    if (Number(qtyInput.value) === 0 && avail >= 1) qtyInput.value = 1;
-    qtyInput.title = `Max available: ${avail}`;
-
-    calculateRowTotal(currentRow);
+    fillRowWithItem(currentRow, selectedItem);
     closeItemModal();
     document.getElementById("scanInput")?.focus();
 }
 
-function filterItems() {
-    const searchText     = document.getElementById('itemSearchInput').value.toLowerCase();
-    const categoryFilter = document.getElementById('categoryFilter').value;
-    const stockFilter    = document.getElementById('stockFilter').value;
-
-    let filtered = allItems;
-
-    if (searchText) {
-        filtered = filtered.filter(item =>
-            item.itemName.toLowerCase().includes(searchText) ||
-            (item.barcode      && item.barcode.toLowerCase().includes(searchText)) ||
-            (item.categoryName && item.categoryName.toLowerCase().includes(searchText))
-        );
-    }
-
-    if (categoryFilter) {
-        filtered = filtered.filter(item => item.categoryName === categoryFilter);
-    }
-
-    if (stockFilter) {
-        filtered = filtered.filter(item => {
-            const s = item.currentStock || 0;
-            if (stockFilter === 'instock')    return s > 50;
-            if (stockFilter === 'lowstock')   return s > 0 && s <= 50;
-            if (stockFilter === 'outofstock') return s === 0;
-            return true;
-        });
-    }
-
-    displayItems(filtered);
+// Puts an item's id, name, stock and price into a sale row.
+function fillRowWithItem(row, item) {
+    setSaleUnit(row, item.stockUnit);
+    const avail = item.currentStock ?? 0;
+    const qtyInput = row.cells[4].querySelector('input');
+    row.cells[1].querySelector('input').value = item.itemID;
+    row.cells[2].querySelector('input').value = item.itemName;
+    row.cells[3].querySelector('input').value = avail;
+    row.cells[5].querySelector('input').value = parseFloat(item.salePrice).toFixed(2);
+    if (allowShortStock) qtyInput.removeAttribute('max'); else qtyInput.max = avail;
+    if (Number(qtyInput.value) === 0) qtyInput.value = 1;
+    qtyInput.title = `Stock: ${avail}`;
+    calculateRowTotal(row);
 }
+
+// The search box narrows the items dropdown.
+function filterItems() { loadItemPicker(); }
 
 document.getElementById('itemModal').addEventListener('click', function (e) {
     if (e.target === this) closeItemModal();
@@ -761,11 +785,11 @@ document.getElementById('scanInput')?.addEventListener('keydown', async e => {
     if (!result.ok) return;
     const data = await result.json(); const item = data.items?.find(i => i.barcode === code);
     if (!item) { await alertDialog('Barcode not found.', {type:'warning'}); return; }
-    if (item.currentStock < 1) { await alertDialog('Item is out of stock.', {type:'warning'}); return; }
+    if (!allowShortStock && item.currentStock < 1) { await alertDialog('Item is out of stock.', {type:'warning'}); return; }
     const existing = [...document.querySelectorAll('#itemsBody tr')].find(r => r.cells[1].querySelector('input').value == item.itemID);
     if (existing) {
         const qty = existing.cells[4].querySelector('input');
-        if (Number(qty.value) + 1 > item.currentStock) { await alertDialog('Insufficient stock.', {type:'warning'}); return; }
+        if (!allowShortStock && Number(qty.value) + 1 > item.currentStock) { await alertDialog('Insufficient stock.', {type:'warning'}); return; }
         qty.value = Number(qty.value) + 1; calculateRowTotal(existing);
     } else {
         let row = [...document.querySelectorAll('#itemsBody tr')].find(r => !r.cells[1].querySelector('input').value);
@@ -788,18 +812,3 @@ function updateCashChange() {
 }
 document.getElementById('paymentMode').addEventListener('change', updateCashChange);
 document.getElementById('saleForm').addEventListener('input', updateCashChange);
-
-
-// Create item from inside the picker (see item-quick-create.js).
-(function(){
-    const go=()=>ItemQuickCreate.attach({
-        modal:'#itemModal',bar:'.item-search-filters',input:'#itemSearchInput',empty:'#itemEmptyState',
-        // The customer here is a Finished Goods item group, so the new item is created in it.
-        context:()=>({groupId:(typeof customerGroupId==='number'&&customerGroupId)||ItemQuickCreate.groupIdFrom(document.getElementById('hftxtCustomerId').value),lockGroup:true,groupType:'FinishedGoods'}),
-        onCreated:async item=>{
-            document.getElementById('itemSearchInput').value='';await loadItems();
-            const found=allItems.find(i=>String(i.itemID)===String(item.itemId));const row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
-            if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
-        }});
-    document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();
-})();

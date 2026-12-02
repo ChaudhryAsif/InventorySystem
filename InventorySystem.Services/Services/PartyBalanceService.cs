@@ -31,7 +31,9 @@ public sealed class PartyBalanceService(ApplicationDbContext db)
         var auto = await db.SaleInvoice.Where(i => i.GLVoucherId != null).Select(i => i.GLVoucherId!.Value)
             .Concat(db.PurchaseInvoice.Where(i => i.GLVoucherId != null).Select(i => i.GLVoucherId!.Value))
             .Concat(db.SaleReturn.Where(i => i.GLVoucherId != null).Select(i => i.GLVoucherId!.Value))
-            .Concat(db.PurchaseReturn.Where(i => i.GLVoucherId != null).Select(i => i.GLVoucherId!.Value)).ToListAsync();
+            .Concat(db.PurchaseReturn.Where(i => i.GLVoucherId != null).Select(i => i.GLVoucherId!.Value))
+            // A gate pass keeps its own AccountLedger row, so its voucher must not be counted a second time.
+            .Concat(db.GatePasses.IgnoreQueryFilters().Where(g => g.GLVoucherId != null).Select(g => g.GLVoucherId!.Value)).ToListAsync();
         var controls = await db.AccountHeads.Where(a => a.AccountCode == "1301" || a.AccountCode == "2201").Select(a => a.AccountHeadId).ToListAsync();
         var manual = await db.GeneralLedger.Where(g => !g.IsVoid && g.PartyId == partyId && g.VoucherDate < end && controls.Contains(g.AccountHeadId) &&
                 (!g.VoucherId.HasValue || !auto.Contains(g.VoucherId.Value)))

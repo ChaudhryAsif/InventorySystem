@@ -99,7 +99,7 @@ public class GatePassUsabilityTests
     public async Task SavingASelectedOrManualSnapshotDoesNotChangeMastersStockOrOldPasses(string direction)
     {
         using var db=Db();db.Parties.Add(new(){PartyId=1,PartyName="Original party",Address="Original address",PartyType="customer",Status="active"});await db.SaveChangesAsync();
-        var c=Controller(db);var model=new GatePass{PartyName="Original party",PartyAddress="Address on pass",PartyPhone="03001234567",Direction=direction,BranchId=1,
+        var c=Controller(db);var model=new GatePass{PartyId=1,PartyName="Original party",PartyAddress="Address on pass",PartyPhone="03001234567",Direction=direction,BranchId=1,
             GrossWeightKg=150,TareWeightKg=50,Lines=[new(){Description="Manual non-stock goods",TotalQuantity=15,PackingQuantity=2,BundleQuantity=3,Unit="pcs"}]};
         Assert.IsType<OkObjectResult>(await c.Save(model));var saved=await db.GatePasses.SingleAsync();
         Assert.Equal(100,saved.NetWeightKg);Assert.Equal(15,Assert.Single(saved.Lines).TotalQuantity); // No invented packing multiplier.

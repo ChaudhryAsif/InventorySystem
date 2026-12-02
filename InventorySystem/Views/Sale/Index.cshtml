@@ -3,7 +3,7 @@
     ViewData["Title"] = "Sales Invoices";
 }
 
-<link href="~/css/sale.css" rel="stylesheet" />
+<link href="~/css/sale.css" rel="stylesheet" asp-append-version="true" />
 
 <div>
     <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;">
@@ -16,12 +16,11 @@
 
     <div class="card">
         <form id="saleForm">
-            <div class="form-group" style="padding:1rem;">
-                <label class="form-label" for="productionOrderSelect">Production Order (optional)</label>
-                <select id="productionOrderSelect" class="form-control" onchange="selectProductionOrder()">
-                    <option value="">Normal sale — no production order</option>
-                </select>
-                <p id="productionOrderInfo" role="status" style="margin-top:.5rem;overflow-wrap:anywhere;">Select an order to load its customer, finished item, agreed price and GST. Enter the quantity being invoiced.</p>
+            <div class="form-group" id="gatePassBox" hidden style="padding:1rem;">
+                <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;">
+                    <p id="gatePassInfo" role="status" style="margin:0;overflow-wrap:anywhere;flex:1 1 300px;"></p>
+                    <button type="button" class="btn btn-danger" id="gatePassUnlink" onclick="unlinkGatePass()">Remove gate pass</button>
+                </div>
             </div>
 
             <!-- ── Invoice Header ──────────────────────────────────────────── -->
@@ -49,7 +48,8 @@
                                value="@DateTime.Now.ToString("yyyy-MM-dd")">
                     </div>
 
-                    <div class="form-group">
+                    @* Accounts are booked by the gate pass, so a new invoice has no payment mode; it shows only when editing an older invoice. *@
+                    <div class="form-group" id="paymentModeGroup" hidden>
                         <label class="form-label">Payment Mode</label>
                         <select class="form-control" id="paymentMode">
                             <option value="0">Credit</option>
@@ -248,48 +248,35 @@
                            id="itemSearchInput"
                            placeholder="🔍 Search items by name, barcode..."
                            onkeyup="filterItems()">
-                    <select class="item-filter-select" id="categoryFilter" onchange="filterItems()">
-                        <option value="">All Groups — Finished Goods</option>
+                    <select class="item-filter-select" id="categoryFilter" aria-label="Gate pass" onchange="onGatePassPick()">
+                        <option value="">Gate pass (optional)</option>
                     </select>
-                    <select class="item-filter-select" id="stockFilter" onchange="filterItems()">
-                        <option value="">All Stock</option>
-                        <option value="instock">In Stock</option>
-                        <option value="lowstock">Low Stock</option>
-                        <option value="outofstock">Out of Stock</option>
+                    <select class="item-filter-select" id="itemPickSelect" aria-label="All items of this customer" onchange="onItemPick()">
+                        <option value="">All items of this customer</option>
                     </select>
                 </div>
+                <p id="itemPopupStatus" role="status" style="margin:.5rem 0 0;min-height:1.2em;color:#166534;font-weight:600;"></p>
                 <div class="item-table-container">
                     <table class="item-table">
                         <thead>
                             <tr>
-                                <th style="width: 60px;">ID</th>
-                                <th style="width: 60px;">Image</th>
+                                <th style="width: 70px;">ID</th>
                                 <th>Item Name</th>
-                                <th>Category</th>
-                                <th>Barcode</th>
+                                <th style="width: 120px;">Qty</th>
                                 <th style="width: 110px;">Sale Price</th>
-                                <th style="width: 100px;">Stock</th>
+                                <th style="width: 150px;">Source</th>
+                                <th style="width: 50px;"></th>
                             </tr>
                         </thead>
-                        <tbody id="itemTableBody">
-                            <tr>
-                                <td colspan="7" style="text-align: center; padding: 2rem;">
-                                    Loading items...
-                                </td>
-                            </tr>
-                        </tbody>
+                        <tbody id="itemTableBody"></tbody>
                     </table>
-                </div>
-                <div id="itemEmptyState" class="item-empty-state" style="display: none;">
-                    <div class="item-empty-icon">📦</div>
-                    <p>No items found</p>
                 </div>
             </div>
             <div class="item-modal-footer">
                 <button type="button" class="btn btn-danger"
-                        onclick="closeItemModal()">✖ Cancel</button>
+                        onclick="closeItemModal()">✖ Close</button>
                 <button type="button" class="btn-select-item"
-                        id="selectItemBtn" onclick="selectItem()" disabled>
+                        id="selectItemBtn" onclick="confirmPicked()" disabled>
                     ✓ Select Item
                 </button>
             </div>

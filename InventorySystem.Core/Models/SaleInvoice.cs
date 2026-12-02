@@ -14,6 +14,8 @@ namespace InventorySystem.Core.Models
         public int SaleId { get; set; }
         public int? ProductionOrderId { get; set; }
         public ProductionOrder? ProductionOrder { get; set; }
+        /// <summary>Outward gate pass this invoice was made from; null for normal and production sales.</summary>
+        public int? GatePassId { get; set; }
 
         public DateTime? SaleDate { get; set; }
 
@@ -50,5 +52,14 @@ namespace InventorySystem.Core.Models
         public int? GLVoucherId { get; set; }
 
         public ICollection<SaleInvoiceBody>? SaleInvoiceBodies { get; set; }
+    }
+
+    /// <summary>One gate pass used by a sale invoice; an invoice can use several, a pass can be invoiced more than once.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.Table("SaleInvoiceGatePasses")]
+    public class SaleInvoiceGatePass
+    {
+        [Key] public int Id { get; set; }
+        public int SaleId { get; set; }
+        public int GatePassId { get; set; }
     }
 }
