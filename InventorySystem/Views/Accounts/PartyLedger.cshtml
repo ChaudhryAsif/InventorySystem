@@ -43,7 +43,7 @@
     </div>
 
     <div id="printHeader" class="ac-print-header">
-        <h2>📒 Party Statement — <span id="printPartyName"></span></h2>
+        <h2><span id="printPartyName"></span></h2>
         <p>Generated: <span id="printDate"></span></p><hr>
     </div>
 
@@ -173,12 +173,13 @@
     function downloadPDF() {
         const btn        = document.getElementById('pdfBtn');
         const filterBar  = document.getElementById('filterBar');
-        const actionBtns = document.getElementById('actionButtons');
+        const ledgerPage = document.getElementById('ledgerPage');
+        const pageHeader = ledgerPage.querySelector('.ac-page-header');
         const printHdr   = document.getElementById('printHeader');
 
         document.getElementById('printDate').textContent = new Date().toLocaleString();
         filterBar.style.display  = 'none';
-        actionBtns.style.display = 'none';
+        pageHeader.style.display = 'none';
         printHdr.style.display   = 'block';
         btn.disabled = true; btn.textContent = '⏳…';
 
@@ -189,10 +190,10 @@
             filename:    `Ledger_${new Date().toISOString().split('T')[0]}.pdf`,
             html2canvas: { scale: 2, useCORS: true, logging: false },
             jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' }
-        }).from(document.getElementById('ledgerPage')).save().then(() => {
+        }).from(ledgerPage).save().finally(() => {
             document.body.classList.remove('pdf-exporting');
             filterBar.style.display  = '';
-            actionBtns.style.display = '';
+            pageHeader.style.display = '';
             printHdr.style.display   = 'none';
             btn.disabled = false; btn.textContent = '⬇️ PDF';
         });

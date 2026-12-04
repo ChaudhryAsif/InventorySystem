@@ -14,10 +14,13 @@
     }
     window.PrintTab = {
         autoPrint: true,
-        open(selector) {
+        open(selector, { autoPrint = window.PrintTab.autoPrint } = {}) {
             const source = document.querySelector(selector || '#mainContent');
             const win = source ? window.open('', '_blank') : null;
-            if (!win) { window.print(); return; }
+            if (!win) {
+                if (autoPrint) window.print();
+                return false;
+            }
             const copy = source.cloneNode(true);
             copy.querySelectorAll('script').forEach(s => s.remove());
             // cloneNode keeps attributes only, so inputs would print empty; carry over the live values.
@@ -40,7 +43,7 @@
                 <body><div class="pt-actions"><button onclick="window.print()">🖨 Print</button> <button style="background:#64748b" onclick="window.close()">Close</button></div>
                 <main class="main-wrapper" id="mainContent" style="margin:0;max-width:none;width:auto">${copy.innerHTML}</main></body></html>`);
             win.document.close();
-            if (window.PrintTab.autoPrint) win.addEventListener('load', () => setTimeout(() => win.print(), 300));
+            if (autoPrint) win.addEventListener('load', () => setTimeout(() => win.print(), 300));
         }
     };
 })();

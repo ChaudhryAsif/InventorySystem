@@ -32,8 +32,11 @@ public partial class AccountsController
     [HttpGet] public async Task<IActionResult> GetExpenseCategories(bool all=false)
         => Json(new { success=true,data=await ExpenseCategories(!all).AsNoTracking().OrderBy(a=>a.AccountName).Select(a=>new { a.AccountHeadId,a.AccountCode,a.AccountName }).ToListAsync() });
 
-    [HttpGet] public async Task<IActionResult> GetExpenses(string? month=null,int? categoryId=null,string? search=null,bool voidedOnly=false,string? relatedTo=null)
+    [HttpGet] public async Task<IActionResult> GetExpenses(string? month=null,int? categoryId=null,string? search=null,bool voidedOnly=false,string? relatedTo=null,
+        DateTime? dateFrom=null,DateTime? dateTo=null,decimal? minAmount=null,decimal? maxAmount=null,string? status=null)
     {
+        if(!ModelState.IsValid || dateFrom?.Date > dateTo?.Date || minAmount > maxAmount)
+            return BadRequest(new { success=false,message="Check the date and amount ranges." });
         var query=_db.ExpenseEntries.AsNoTracking().AsQueryable();
         if(!string.IsNullOrWhiteSpace(month))
         {
@@ -41,14 +44,20 @@ public partial class AccountsController
                 return BadRequest(new { success=false,message="Select a valid month." });
             var to=from.AddMonths(1);query=query.Where(e=>e.ExpenseDate>=from && e.ExpenseDate<to);
         }
+        if(dateFrom.HasValue)query=query.Where(e=>e.ExpenseDate>=dateFrom.Value.Date);
+        if(dateTo.HasValue)query=query.Where(e=>e.ExpenseDate<=dateTo.Value.Date);
+        if(minAmount.HasValue)query=query.Where(e=>e.Amount>=minAmount.Value);
+        if(maxAmount.HasValue)query=query.Where(e=>e.Amount<=maxAmount.Value);
         if(categoryId>0)query=query.Where(e=>e.AccountHeadId==categoryId);
         if(!string.IsNullOrWhiteSpace(relatedTo))query=query.Where(e=>e.RelatedTo==relatedTo);
         if(!string.IsNullOrWhiteSpace(search)){var s=search.Trim();query=query.Where(e=>e.Description.Contains(s) || e.VoucherNo.Contains(s));}
-        var status=voidedOnly?"Void":"Posted";
-        query=query.Where(e=>e.Status==status);
-        var rows=await query.OrderByDescending(e=>e.ExpenseDate).ThenByDescending(e=>e.ExpenseEntryId).Take(1000)
+        status ??= voidedOnly?"Void":"Posted";
+        if(status!="All")query=query.Where(e=>e.Status==status);
+        var rows=await query.OrderByDescending(e=>e.ExpenseDate).ThenByDescending(e=>e.ExpenseEntryId).Take(1001)
             .Select(e=>new { e.ExpenseEntryId,e.ExpenseDate,e.AccountHeadId,category=e.AccountHead!.AccountName,e.RelatedTo,e.Description,e.Amount,e.VoucherNo,e.Status,e.CreatedBy,e.RowVersion }).ToListAsync();
-        return Json(new { success=true,data=rows,total=rows.Sum(r=>r.Amount) });
+        var limited=rows.Count>1000;
+        if(limited)rows.RemoveAt(1000);
+        return Json(new { success=true,data=rows,total=rows.Sum(r=>r.Amount),limited });
     }
 
     [HttpPost] public async Task<IActionResult> SaveExpense([FromBody] ExpenseInput input)
