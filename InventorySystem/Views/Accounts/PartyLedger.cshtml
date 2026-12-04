@@ -2,7 +2,7 @@
     Layout = "_Layout";
     ViewData["Title"] = "Party Statement";
 }
-<link href="~/css/accounts.css" rel="stylesheet" />
+<link href="~/css/accounts.css" rel="stylesheet" asp-append-version="true" />
 
 <div class="ac-page" id="ledgerPage">
     <div class="pdf-brand"><partial name="_CompanyPrintHeader" /></div>
@@ -66,7 +66,40 @@
         </div>
     </div>
 
-    <!-- Ledger Table -->
+    <!-- Customer statement, laid out like the client's own sheet: payments under Debit, goods under Credit -->
+    <div id="sheetSection" style="display:none;">
+        <table class="ac-sheet-head pdf-unit">
+            <tbody>
+                <tr><th>Customer name</th><td id="sheetName"></td></tr>
+                <tr><th>Total debit</th><td class="ac-num" id="sheetDebit"></td></tr>
+                <tr><th>Total credit</th><td class="ac-num" id="sheetCredit"></td></tr>
+                <tr><th>Running balance</th><td class="ac-num" id="sheetBalance"></td></tr>
+                <tr><th>Status</th><td id="sheetStatus"></td></tr>
+            </tbody>
+        </table>
+        <div class="ac-table-card">
+            <div class="ac-table-wrap">
+                <table class="ac-table ac-sheet">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Description</th>
+                            <th class="ac-num">Ctn Qty</th>
+                            <th class="ac-num">Rate</th>
+                            <th class="ac-num">Debit</th>
+                            <th class="ac-num">Credit</th>
+                            <th class="ac-num">Balance</th>
+                            <th>Gate Pass</th>
+                            <th>Due Date</th>
+                        </tr>
+                    </thead>
+                    <tbody id="sheetBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ledger Table (suppliers) -->
     <div class="ac-table-card" id="ledgerTableSection" style="display:none;">
         <div class="ac-table-wrap">
             <table class="ac-table">
@@ -138,8 +171,15 @@
                 const card = document.getElementById('sumCard');
                 card.className = 'ac-balance-card ' + (s.balance === 0 ? 'ac-card-green' : 'ac-card-red');
 
-                document.getElementById('ledgerSummary').style.display      = '';
-                document.getElementById('ledgerTableSection').style.display = '';
+                const picker = document.getElementById('ledgerParty');
+                document.getElementById('printPartyName').textContent = picker.options[picker.selectedIndex].textContent;
+                document.getElementById('printDate').textContent = new Date().toLocaleString();
+
+                const isSheet = Array.isArray(res.sheet);
+                document.getElementById('sheetSection').style.display       = isSheet ? '' : 'none';
+                document.getElementById('ledgerSummary').style.display      = isSheet ? 'none' : '';
+                document.getElementById('ledgerTableSection').style.display = isSheet ? 'none' : '';
+                if (isSheet) { renderSheet(res.sheet, s); return; }
 
                 const tbody = document.getElementById('ledgerTableBody');
                 if (!res.data.length) {
@@ -157,17 +197,39 @@
                         <td class="ac-num">${r.credit > 0 ? 'Rs. ' + r.credit.toFixed(2) : '–'}</td>
                         <td class="ac-num ac-balance-cell"><strong>Rs. ${r.balance.toFixed(2)}</strong></td>
                     </tr>`).join('');
-
-                // Update print header
-                const partyName = document.getElementById('ledgerParty').options[document.getElementById('ledgerParty').selectedIndex].textContent;
-                document.getElementById('printPartyName').textContent = partyName;
             });
+    }
+
+    const money = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const plain = n => n == null ? '' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 4 });
+    const sheetDate = d => d ? d.split('-').reverse().join('/') : '';
+
+    function renderSheet(rows, s) {
+        // The sheet's Debit is money received and its Credit is goods sent, the reverse of the accounting columns.
+        document.getElementById('sheetName').textContent    = s.partyName;
+        document.getElementById('sheetDebit').textContent   = money(s.totalCredit);
+        document.getElementById('sheetCredit').textContent  = money(s.totalDebit);
+        document.getElementById('sheetBalance').textContent = money(s.signedBalance);
+        document.getElementById('sheetStatus').textContent  = s.balanceDescription;
+        document.getElementById('sheetBody').innerHTML = rows.length ? rows.map(r => `
+            <tr>
+                <td>${sheetDate(r.date)}</td>
+                <td>${esc(r.description)}</td>
+                <td class="ac-num">${plain(r.quantity)}</td>
+                <td class="ac-num">${plain(r.rate)}</td>
+                <td class="ac-num">${r.debit  !== 0 ? money(r.debit)  : ''}</td>
+                <td class="ac-num">${r.credit !== 0 ? money(r.credit) : ''}</td>
+                <td class="ac-num"><strong>${money(r.balance)}</strong></td>
+                <td>${esc(r.gatePass)}</td>
+                <td></td>
+            </tr>`).join('') : '<tr><td colspan="9" class="ac-empty">No transactions for this period</td></tr>';
     }
 
     function resetLedger() {
         document.getElementById('ledgerParty').value = '';
         document.getElementById('ledgerSummary').style.display      = 'none';
         document.getElementById('ledgerTableSection').style.display = 'none';
+        document.getElementById('sheetSection').style.display       = 'none';
     }
 
     function downloadPDF() {

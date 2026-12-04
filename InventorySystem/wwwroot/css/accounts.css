@@ -573,6 +573,49 @@
     cursor: not-allowed;
 }
 
+/* ── Customer statement sheet ───────────────────────────────────────── */
+.ac-sheet-head {
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    min-width: 360px;
+    background: #fff;
+    color: #1f2937;
+}
+
+.ac-sheet-head th,
+.ac-sheet-head td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 14px;
+    text-align: left;
+}
+
+.ac-sheet-head th {
+    background: #f1f5f9;
+    font-weight: 600;
+}
+
+.ac-sheet-head td {
+    font-weight: 700;
+}
+
+.ac-table.ac-sheet th,
+.ac-table.ac-sheet td {
+    border: 1px solid #dbe2ea;
+    padding: 6px 8px;
+}
+
+/* Plain digits: the monospace face prints too faint on a full page of figures. */
+.ac-sheet-head .ac-num,
+.ac-table.ac-sheet .ac-num {
+    font-family: inherit;
+}
+
+.ac-table.ac-sheet td:first-child,
+.ac-table.ac-sheet td.ac-num,
+.ac-table.ac-sheet td:nth-child(8) {
+    white-space: nowrap;
+}
+
 /* ── Print header (hidden on screen, shown when printing / PDF) ─────── */
 .ac-print-header {
     display: none;
@@ -688,6 +731,17 @@
     .ac-table th {
         padding: 7px 10px;
         font-size: 0.78rem;
+    }
+
+    .ac-sheet-head th {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .ac-table.ac-sheet th,
+    .ac-table.ac-sheet td {
+        padding: 5px 6px;
+        font-size: 0.74rem;
     }
 
     .ac-row-debit {
