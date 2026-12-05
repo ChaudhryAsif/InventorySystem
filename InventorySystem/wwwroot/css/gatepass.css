@@ -13,3 +13,10 @@
 
 /* WhatsApp send buttons stay visible but look disabled until a group is saved on the WhatsApp page. */
 .gp-button[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
+
+/* SuperAdmin "Post to accounts" popup; it stays below the confirm and alert dialogs. */
+.gp-heading-actions{display:flex;gap:10px;flex-wrap:wrap}
+.gp-modal{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px;background:#0f172a80}.gp-modal[hidden]{display:none}
+.gp-modal-box{background:#fff;border-radius:10px;padding:20px;width:min(980px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;gap:12px}
+.gp-modal-from{max-width:220px}.gp-modal-list{overflow:auto;min-height:80px}.gp-modal-list td{vertical-align:top}.gp-modal-list tr.blocked{color:#64748b}.gp-modal-list tr.check td:last-child{color:#92400e;font-weight:600}
+.gp-modal-footer{display:flex;justify-content:flex-end;gap:10px}.gp-modal-box p{margin:0}

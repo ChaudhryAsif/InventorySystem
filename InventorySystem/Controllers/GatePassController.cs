@@ -12,7 +12,7 @@ using InventorySystem.Services.Services;
 namespace InventorySystem.Controllers;
 
 [Authorize]   // who may do what is decided by the GatePass permissions (see OperationFilter), not by role name
-public class GatePassController(ApplicationDbContext db,ILogger<GatePassController>? logger=null,ILedgerPostingService? ledger=null,IOptions<AccountingOptions>? accounting=null) : Controller
+public partial class GatePassController(ApplicationDbContext db,ILogger<GatePassController>? logger=null,ILedgerPostingService? ledger=null,IOptions<AccountingOptions>? accounting=null) : Controller
 {
     // An Outward pass to a customer is the sale on the books: it debits the customer and credits Sales. The sale invoice posts nothing.
     private async Task PostPassAsync(GatePass pass)
@@ -23,12 +23,28 @@ public class GatePassController(ApplicationDbContext db,ILogger<GatePassControll
         // A pass already booked through an older posted invoice must not be booked again.
         if(await db.SaleInvoice.IgnoreQueryFilters().AnyAsync(s=>(s.GatePassId==pass.Id||db.SaleInvoiceGatePasses.Any(k=>k.SaleId==s.SaleId&&k.GatePassId==pass.Id))&&!s.IsCancelled&&(s.GLVoucherId!=null||db.AccountLedger.Any(l=>l.TransactionType==TransactionTypes.SaleInvoice&&l.ReferenceId==s.SaleId&&!l.IsVoid))))return;
         int? partyId=pass.PartyId;
-        if(partyId==null&&pass.GroupId.HasValue&&await db.ItemCategory.AnyAsync(g=>g.CategoryId==pass.GroupId&&g.GroupType=="FinishedGoods"))
-            partyId=int.Parse(await FinishedGoodsCustomers.ResolveAsync(db,"group:"+pass.GroupId));
+        if(partyId==null&&pass.GroupId.HasValue)
+        {
+            var group=await db.ItemCategory.AsNoTracking().FirstOrDefaultAsync(g=>g.CategoryId==pass.GroupId);
+            if(group?.GroupType=="FinishedGoods")partyId=int.Parse(await FinishedGoodsCustomers.ResolveAsync(db,"group:"+pass.GroupId));
+            else if(group?.GroupType=="RawMaterial")partyId=await RawGroupAccountAsync(group);
+        }
         if(partyId==null)return;
         db.AccountLedger.Add(new AccountLedger{PartyId=partyId.Value,EntryDate=pass.PassDate,TransactionType=TransactionTypes.GatePass,ReferenceId=pass.Id,Description="Gate Pass "+pass.PassNumber,Debit=amount,Credit=0,BranchId=pass.BranchId,CreatedDate=DateTime.Now});
         await db.SaveChangesAsync();
         if(ledger!=null&&(accounting?.Value.PostToGeneralLedger??false)){pass.GLVoucherId=await ledger.PostGatePassAsync(pass,partyId.Value,amount);await db.SaveChangesAsync();}
+    }
+    // A raw material group uses the same supplier account its purchases use; it is created if there is none yet.
+    private async Task<int> RawGroupAccountAsync(ItemCategory group)
+    {
+        var code="RAW-GROUP:"+group.CategoryId;
+        var party=await db.Parties.FirstOrDefaultAsync(p=>p.PartyCode==code);
+        if(party==null)
+        {
+            party=new Party{PartyCode=code,PartyType="supplier",Status="active",PartyName=group.CategoryName,Phone=group.ContactNumber,Address=group.Address,OpeningBalance=0};
+            db.Parties.Add(party);await db.SaveChangesAsync();
+        }
+        return party.PartyId;
     }
     private async Task VoidPassPostingAsync(GatePass pass)
     {
