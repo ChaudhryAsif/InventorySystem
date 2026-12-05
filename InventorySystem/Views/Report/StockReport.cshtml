@@ -4,7 +4,7 @@
     var reportTitle = presetType == "RawMaterial" ? "Raw Material Stock" : presetType == "FinishedGoods" ? "Finished Goods Stock" : "Stock Report";
     ViewData["Title"] = reportTitle;
     var showType = presetType == "";
-    var colCount = (BranchSettings.Value.MultiBranchEnabled ? 8 : 7) + (showType ? 1 : 0);
+    var colCount = (BranchSettings.Value.MultiBranchEnabled ? 7 : 6) + (showType ? 1 : 0);
 }
 
 <link href="~/css/report.css" rel="stylesheet" asp-append-version="true" />
@@ -160,7 +160,6 @@
                 <thead>
                     <tr>
                         <th>#</th>
-                        <th>Item ID</th>
                         <th>Item Name</th>
                         <th>Category</th>
                         @if (showType) { <th>Type</th> }
@@ -254,7 +253,6 @@
                 tbody.innerHTML = result.data.map((r, i) => `
                     <tr>
                         <td>${i + 1}</td>
-                        <td>${r.itemId}</td>
                         <td><strong>${escapeHtml(r.itemName)}</strong></td>
                         <td>${escapeHtml(r.categoryName)}</td>
                         ${@(showType ? "true" : "false") ? '<td>' + typeLabel(r.itemType) + '</td>' : ''}
@@ -307,7 +305,7 @@
         html2pdf().set({
             pagebreak:   PdfPages.options,
             margin:      [10, 8, 10, 8],
-            filename:    `@(reportTitle.Replace(" ", ""))_${new Date().toISOString().split('T')[0]}.pdf`,
+            filename:    `@(reportTitle.Replace(" ", ""))_${localDate()}.pdf`,
             image:       { type: 'jpeg', quality: 0.98 },
             html2canvas: { scale: 2, useCORS: true, logging: false },
             jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' }

@@ -138,7 +138,7 @@ async function loadSales(){
         document.getElementById('slFilterCount').textContent = filterCount ? filterCount + ' filter' + (filterCount === 1 ? '' : 's') + ' applied' : '';
         body.innerHTML = data.map(s => `
             <tr>
-                <td>${s.isCancelled ? "<span>Cancelled</span> " : ""}<strong>#${s.saleId}</strong></td>
+                <td>${s.isCancelled ? "<span>Cancelled</span> " : ""}<strong>#${s.saleId}</strong>${s.isInward ? ' <span class="sl-badge b-credit">Inward</span>' : ''}</td>
                 <td>${s.saleDate || '-'}</td>
                 <td>${escapeHtml(s.customerName || '-')}</td>
                 <td>${escapeHtml(s.refNo || '-')}</td>
@@ -147,11 +147,11 @@ async function loadSales(){
                 <td class="sl-num">${s.itemCount}</td>
                 <td class="sl-num">${fmt(s.netAmount)}</td>
                 <td>
-                    ${AM.wrap(`<button class="sl-btn sl-view" onclick="viewSale(${s.saleId})">👁 View</button>`, [
+                    ${AM.wrap(`<button class="sl-btn sl-view" onclick="viewSale(${s.saleId}, ${!!s.isInward})">👁 View</button>`, [
                         canEditRecords ? `<a href="${s.isCancelled ? "#" : `/Sale/Index?id=${s.saleId}`}">✏ Edit</a>` : '',
                         `<a target="_blank" href="/Sale/Print/${s.saleId}">🖨 Print</a>`,
                         '-',
-                        `<button ${s.isCancelled ? "disabled" : ""} class="am-danger" onclick="deleteSale(${s.saleId})">🗑 Delete</button>`])}
+                        `<button ${s.isCancelled ? "disabled" : ""} class="am-danger" onclick="deleteSale(${s.saleId}, ${!!s.isInward})">🗑 Delete</button>`])}
                 </td>
             </tr>`).join('');
     }catch(e){
@@ -225,10 +225,10 @@ async function loadGatePassOptions(){
 function viewGatePass(id){ ViewPopup.open('Gate Pass', '/GatePass/Print/' + id + '?popup=1', '/GatePass/Print/' + id); }
 function viewOrder(id){ ViewPopup.open('Production Order #' + id, '/Production/Print/' + id + '?popup=1', '/Production/Print/' + id); }
 
-function viewSale(id){ ViewPopup.open('Sale Invoice #' + id, '/Sale/Print/' + id + '?popup=1', '/Sale/Print/' + id); }
+function viewSale(id, inward){ ViewPopup.open((inward ? 'Inward' : 'Sale') + ' Invoice #' + id, '/Sale/Print/' + id + '?popup=1', '/Sale/Print/' + id); }
 
-async function deleteSale(id){
-    if(!(await confirmDialog(`Delete Sale Invoice #${id}? This cancels the document and will restore stock and reverse its ledger entries.`, { danger: true }))) return;
+async function deleteSale(id, inward){
+    if(!(await confirmDialog(inward ? `Delete Inward Invoice #${id}? This cancels the document.` : `Delete Sale Invoice #${id}? This cancels the document and will restore stock and reverse its ledger entries.`, { danger: true }))) return;
     try{
         const res = await fetch('/Sale/Delete?id=' + id, { method:'POST' });
         const data = await res.json();

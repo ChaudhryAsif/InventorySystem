@@ -144,7 +144,6 @@
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Item ID</th>
                         <th>Item Name</th>
                         <th>Category</th>
                         <th>Qty Sold</th>
@@ -156,12 +155,11 @@
                 <tbody>
                     @if (!Model.TopSellingItems.Any())
                     {
-                        <tr><td colspan="7" style="text-align:center">No sales data this month</td></tr>
+                        <tr><td colspan="6" style="text-align:center">No sales data this month</td></tr>
                     }
                     @foreach (var item in Model.TopSellingItems)
                     {
                         <tr>
-                            <td>@item.ItemId</td>
                             <td>@item.ItemName</td>
                             <td>@item.Category</td>
                             <td>@item.QuantitySold.ToString("N0")</td>

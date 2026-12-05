@@ -79,7 +79,7 @@ namespace InventorySystem.Controllers
                 var day = today.AddDays(-i);
                 labels.Add(day.ToString("dd MMM"));
 
-                var daySales = await _context.SaleInvoice
+                var daySales = await _context.SaleInvoice.Counted()
                     .Where(s => s.SaleDate.HasValue && s.SaleDate.Value.Date == day)
                     .SumAsync(s => (decimal?)s.NetAmount ?? 0);
 
@@ -116,11 +116,11 @@ namespace InventorySystem.Controllers
             decimal todaySales = 0, yesterdaySales = 0, todayPurchases = 0, lastWeekPurchases = 0;
             if (show.Contains("StatSales"))
             {
-                todaySales = await _context.SaleInvoice
+                todaySales = await _context.SaleInvoice.Counted()
                     .Where(s => s.SaleDate.HasValue && s.SaleDate.Value.Date == today)
                     .SumAsync(s => (decimal?)s.NetAmount ?? 0);
 
-                yesterdaySales = await _context.SaleInvoice
+                yesterdaySales = await _context.SaleInvoice.Counted()
                     .Where(s => s.SaleDate.HasValue && s.SaleDate.Value.Date == yesterday)
                     .SumAsync(s => (decimal?)s.NetAmount ?? 0);
             }
@@ -172,7 +172,7 @@ namespace InventorySystem.Controllers
                 var day = today.AddDays(-i);
                 chartLabels.Add(day.ToString("dd MMM"));
 
-                var ds = await _context.SaleInvoice
+                var ds = await _context.SaleInvoice.Counted()
                     .Where(s => s.SaleDate.HasValue && s.SaleDate.Value.Date == day)
                     .SumAsync(s => (decimal?)s.NetAmount ?? 0);
 
@@ -188,7 +188,7 @@ namespace InventorySystem.Controllers
             var activities = new List<RecentActivityItem>();
             if (show.Contains("RecentActivity"))
             {
-            var recentSales = await _context.SaleInvoice
+            var recentSales = await _context.SaleInvoice.Counted()
                 .OrderByDescending(s => s.SaleDate).ThenByDescending(s => s.SaleId)
                 .Take(3)
                 .Select(s => new RecentActivityItem
@@ -236,6 +236,7 @@ namespace InventorySystem.Controllers
             {
             var topSelling = await _context.SaleInvoiceBody
                 .Where(b => b.SaleInvoice != null
+                         && !b.SaleInvoice.IsInward
                          && b.SaleInvoice.SaleDate.HasValue
                          && b.SaleInvoice.SaleDate.Value >= monthStart)
                 .GroupBy(b => b.ItemId)
@@ -279,7 +280,7 @@ namespace InventorySystem.Controllers
             var topCustomerList = new List<TopParty>();
             if (show.Contains("TopCustomers"))
             {
-            var topCustomers = await _context.SaleInvoice
+            var topCustomers = await _context.SaleInvoice.Counted()
                 .Where(s => s.SaleDate.HasValue && s.SaleDate.Value >= monthStart)
                 .GroupBy(s => s.CustomerID)
                 .Select(g => new

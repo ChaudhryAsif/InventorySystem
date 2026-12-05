@@ -267,10 +267,10 @@ namespace InventorySystem.Controllers
             var rows = entries.Select(e => new { date = e.Date.ToString("yyyy-MM-dd"), description = e.Description,
                 transactionType = e.TransactionType, debit = e.Debit, credit = e.Credit, balance = e.Balance, refNo = e.VoucherNo }).ToList();
             var totalDebit = entries.Sum(e => e.Debit); var totalCredit = entries.Sum(e => e.Credit);
-            // Customers read the statement as their own sheet, one line per item; suppliers keep the plain ledger.
-            var sheet = party.PartyType == "supplier" ? null : (await new PartySheetService(_db).RowsAsync(entries))
+            // The statement is shown as the client's own sheet, one line per item.
+            var sheet = (await new PartySheetService(_db).RowsAsync(entries, party.PartyType == "supplier"))
                 .Select(r => new { date = r.Date?.ToString("yyyy-MM-dd"), description = r.Description, quantity = r.Quantity, rate = r.Rate,
-                    debit = r.Debit, credit = r.Credit, balance = r.Balance, gatePass = r.GatePass }).ToList();
+                    debit = r.Debit, credit = r.Credit, balance = r.Balance, reference = r.Reference }).ToList();
 
             return Json(new
             {
@@ -288,7 +288,9 @@ namespace InventorySystem.Controllers
                     balanceDescription = position.Description,
                     status = position.Amount == 0 ? "Cleared" : position.IsRefund ? "Refund due" : "Outstanding",
                     partyName   = party.PartyName,
-                    partyType   = party.PartyType
+                    partyType   = party.PartyType,
+                    phone       = party.Phone,
+                    address     = party.Address
                 }
             });
         }

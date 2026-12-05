@@ -120,7 +120,7 @@
 
 @section Scripts {
 <script>
-document.getElementById('asOf').value = new Date().toISOString().split('T')[0];
+document.getElementById('asOf').value = localDate();
 
 const fmt = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2 });
 

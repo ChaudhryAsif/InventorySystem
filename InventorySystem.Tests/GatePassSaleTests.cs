@@ -128,12 +128,176 @@ public class GatePassSaleTests
         Assert.Equal(new[] { b.Id }, await f.Db.SaleInvoiceGatePasses.Where(l => l.SaleId == sale.SaleId).Select(l => l.GatePassId).ToListAsync());
     }
 
-    [Fact] public async Task OnlyAnOutwardLivePass_CanBeInvoiced()
+    [Fact] public async Task ACancelledOrMissingPass_CannotBeInvoiced()
     {
         var f = await Setup(0); var c = AsBoss(f);
-        var inward = await AddPass(f.Db, "Inward"); var cancelled = await AddPass(f.Db, cancelled: true);
-        Assert.Contains("Outward", Message(await c.Save(Invoice(inward.Id, 5)))); Assert.Contains("cancelled", Message(await c.Save(Invoice(cancelled.Id, 5)))); Assert.Contains("not found", Message(await c.Save(Invoice(99999, 5))));
+        var cancelled = await AddPass(f.Db, cancelled: true);
+        Assert.Contains("cancelled", Message(await c.Save(Invoice(cancelled.Id, 5)))); Assert.Contains("not found", Message(await c.Save(Invoice(99999, 5))));
         Assert.Empty(await f.Db.SaleInvoice.ToListAsync()); Assert.Equal(0, await StockOf(f.Db));
+    }
+
+    // ---- Inward invoices: no stock, no accounts, not a sale; the gate pass is optional ----
+    private static SaleInvoiceViewModel Inward(int? passId, decimal qty = 40, string customer = "900") { var m = Invoice(passId, qty, customer: customer); m.IsInward = true; return m; }
+
+    private static async Task AddInwardParties(ApplicationDbContext db)
+    {
+        db.Parties.Add(new Party { PartyId = 950, PartyName = "Reel Supplier", PartyType = "supplier", Status = "active" });
+        db.ItemCategory.Add(new ItemCategory { CategoryId = 20, CategoryName = "Reels", GroupType = "RawMaterial", IsActive = true });
+        db.Items.Add(new Items { ItemID = 950, ItemName = "Kraft reel", CategoryID = 20, IsActive = true, StockUnit = "kg", ItemType = "RawMaterial", SalePrice = 200 });
+        await db.SaveChangesAsync();
+    }
+
+    [Fact] public async Task AnInwardInvoice_ChangesNoStockOrAccounts_OnSaveEditAndCancel()
+    {
+        var f = await Setup(100); var inward = await AddPass(f.Db, "Inward"); var c = AsBoss(f);
+        var r = await c.Save(Inward(inward.Id, 40)); Assert.True(Ok(r), Message(r));
+        var sale = await f.Db.SaleInvoice.SingleAsync(); Assert.True(sale.IsInward); Assert.Equal(100, await StockOf(f.Db));
+        var edit = Inward(inward.Id, 25); edit.SaleId = sale.SaleId; var e = await c.Update(edit); Assert.True(Ok(e), Message(e));
+        Assert.Equal(100, await StockOf(f.Db));
+        Assert.True(Ok(await c.Delete(sale.SaleId))); Assert.Equal(100, await StockOf(f.Db));
+        Assert.Empty(await f.Db.AccountLedger.ToListAsync()); Assert.Empty(await f.Db.GeneralLedger.ToListAsync());
+    }
+
+    [Theory] [InlineData("950", "Reel Supplier")] [InlineData("group:20", "Reels")] [InlineData("name:Walk In Mills", "Walk In Mills")]
+    public async Task AnInwardInvoice_NeedsNoGatePass_ForASupplierGroupOrTypedName(string key, string name)
+    {
+        var f = await Setup(100); await AddInwardParties(f.Db); var c = AsBoss(f);
+        var model = Inward(null, 5, key); model.Items = [new() { ItemId = 950, Desc = "Kraft reel", Quantity = 5.5m, SalePrice = 150 }];
+        var r = await c.Save(model); Assert.True(Ok(r), Message(r));
+        var sale = await f.Db.SaleInvoice.SingleAsync(); Assert.True(sale.IsInward); Assert.Null(sale.GatePassId); Assert.Equal(name, sale.InwardPartyName);
+        Assert.Equal(0, await StockOf(f.Db, 950)); Assert.Empty(await f.Db.AccountLedger.ToListAsync());
+        var loaded = Data(c.GetSaleById(sale.SaleId)); Assert.True(loaded.GetProperty("IsInward").GetBoolean()); Assert.Equal(key, loaded.GetProperty("CustomerID").GetString()); Assert.Equal(name, loaded.GetProperty("CustomerName").GetString());
+        var edit = Inward(null, 5, key); edit.SaleId = sale.SaleId; edit.Items = model.Items; var e = await c.Update(edit); Assert.True(Ok(e), Message(e));
+        var row = Data(c.GetSales(name, null, null)).GetProperty("data").EnumerateArray().Single(); Assert.Equal(name, row.GetProperty("CustomerName").GetString()); Assert.True(row.GetProperty("IsInward").GetBoolean());
+        var filter = Data(c.GetSaleFilterOptions()).GetProperty("customers").EnumerateArray().Single(); Assert.Equal(key, filter.GetProperty("id").GetString());
+        Assert.Single(Data(c.GetSales(null, null, null, customerId: key)).GetProperty("data").EnumerateArray());
+    }
+
+    [Fact] public async Task TheInwardPartyList_HasSuppliersRawGroupsAndEveryoneNamedOnAnInwardPass()
+    {
+        var f = await Setup(0); await AddInwardParties(f.Db); var c = AsBoss(f);
+        await AddPass(f.Db, "Inward"); await AddPass(f.Db, "Inward", party: "Walk In Mills", partyId: null); await AddPass(f.Db, "Inward", party: "Reels", partyId: null, groupId: 20);
+        await AddPass(f.Db, party: "Dup Name", partyId: 901); await AddPass(f.Db, "Inward", cancelled: true, party: "Gone", partyId: null);
+        var keys = Data(await c.GetInwardParties()).GetProperty("customers").EnumerateArray().Select(p => p.GetProperty("partyId").GetString()!).OrderBy(k => k).ToList();
+        Assert.Equal(new[] { "900", "950", "group:20", "name:Walk In Mills" }.OrderBy(k => k), keys);
+    }
+
+    // A purchase from a raw material group creates a supplier account with the same name.
+    [Fact] public async Task EachInwardParty_IsListedOnce_EvenWhenItsGroupHasAnAccount()
+    {
+        var f = await Setup(100); await AddInwardParties(f.Db);
+        f.Db.ItemCategory.Add(new ItemCategory { CategoryId = 21, CategoryName = "Besco", GroupType = "RawMaterial", IsActive = true });
+        f.Db.ItemCategory.Add(new ItemCategory { CategoryId = 30, CategoryName = "Acme Group", GroupType = "FinishedGoods", IsActive = true });
+        f.Db.Parties.Add(new Party { PartyId = 960, PartyCode = "RAW-GROUP:20", PartyName = "Reels", PartyType = "supplier", Status = "active" });
+        f.Db.Parties.Add(new Party { PartyId = 961, PartyName = " besco ", PartyType = "supplier", Status = "active" });
+        f.Db.Parties.Add(new Party { PartyId = 962, PartyCode = "FG-GROUP:30", PartyName = "Acme Group", PartyType = "customer", Status = "active" });
+        await f.Db.SaveChangesAsync(); var c = AsBoss(f);
+        var onAccount = await AddPass(f.Db, "Inward", party: "Reels", partyId: 960, itemId: 950); var onGroup = await AddPass(f.Db, "Inward", party: "Reels", partyId: null, groupId: 20, itemId: 950);
+        await AddPass(f.Db, "Inward", party: "Acme Group", partyId: 962); await AddPass(f.Db, "Inward", party: "Acme Group", partyId: null, groupId: 30);
+        var list = Data(await c.GetInwardParties()).GetProperty("customers").EnumerateArray().ToList();
+        Assert.Equal(new[] { "950", "group:20", "group:21", "group:30" }, list.Select(p => p.GetProperty("partyId").GetString()!).OrderBy(k => k));
+        Assert.Equal(list.Count, list.Select(p => p.GetProperty("partyName").GetString()!.Trim().ToLowerInvariant()).Distinct().Count());
+        var passes = Data(await c.GetGatePasses("group:20", invoiceType: "Inward")).GetProperty("passes").EnumerateArray().Select(p => p.GetProperty("id").GetInt32());
+        Assert.Equal(new[] { onGroup.Id, onAccount.Id }, passes);
+    }
+
+    // Invoices saved on the account row before it was hidden open under the group.
+    [Fact] public async Task AnInwardInvoiceSavedOnAGroupAccount_OpensAsTheGroup_AndFiltersAsOneParty()
+    {
+        var f = await Setup(100); await AddInwardParties(f.Db);
+        f.Db.Parties.Add(new Party { PartyId = 960, PartyCode = "RAW-GROUP:20", PartyName = "Reels", PartyType = "supplier", Status = "active" });
+        f.Db.SaleInvoice.Add(new SaleInvoice { SaleId = 500, CustomerID = "960", InwardPartyName = "Reels", IsInward = true, BranchID = 1, SaleDate = DateTime.Today, NetAmount = 5 });
+        await f.Db.SaveChangesAsync(); var c = AsBoss(f);
+        var model = Inward(null, 5, "group:20"); model.Items = [new() { ItemId = 950, Desc = "Kraft reel", Quantity = 1, SalePrice = 150 }];
+        Assert.True(Ok(await c.Save(model)));
+        Assert.Equal("group:20", Data(c.GetSaleById(500)).GetProperty("CustomerID").GetString());
+        var only = Data(c.GetSaleFilterOptions()).GetProperty("customers").EnumerateArray().Single().GetProperty("id").GetString();
+        Assert.Equal(2, Data(c.GetSales(null, null, null, customerId: only)).GetProperty("totalCount").GetInt32());
+        Assert.Equal(2, Data(c.GetSales(null, null, null, customerId: "group:20")).GetProperty("totalCount").GetInt32());
+        var edit = Inward(null, 5, "group:20"); edit.SaleId = 500; edit.Items = model.Items; var r = await c.Update(edit); Assert.True(Ok(r), Message(r));
+        Assert.Equal("group:20", (await f.Db.SaleInvoice.SingleAsync(s => s.SaleId == 500)).CustomerID);
+    }
+
+    [Fact] public async Task InwardItemsAndPasses_FollowTheChosenParty()
+    {
+        var f = await Setup(0); await AddInwardParties(f.Db); var c = AsBoss(f);
+        f.Db.PurchaseInvoice.Add(new PurchaseInvoice { PurchaseId = 1, VendorID = "950", BranchID = 1, PurchaseDate = DateTime.Today });
+        f.Db.PurchaseInvoiceBody.Add(new PurchaseInvoiceBody { PurchaseId = 1, Itemid = 950, Quantity = 1, PurPrice = 140 }); await f.Db.SaveChangesAsync();
+        var mine = await AddPass(f.Db, "Inward", party: "Reel Supplier", partyId: 950, itemId: 950, price: 132); var noPrice = await AddPass(f.Db, "Inward", party: "Reel Supplier", partyId: 950, itemId: 950);
+        await AddPass(f.Db, party: "Reel Supplier", partyId: 950); await AddPass(f.Db, "Inward");
+        var passes = Data(await c.GetGatePasses("950", invoiceType: "Inward")).GetProperty("passes").EnumerateArray().ToList();
+        Assert.Equal(new[] { noPrice.Id, mine.Id }, passes.Select(p => p.GetProperty("id").GetInt32()));
+        Assert.Equal(140, passes[0].GetProperty("lines")[0].GetProperty("price").GetDecimal());   // no price on the pass: last purchase price
+        Assert.Equal(132, passes[1].GetProperty("lines")[0].GetProperty("price").GetDecimal());
+        var items = Data(await c.GetItemOptions("950", invoiceType: "Inward")).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(140, items.Single(i => i.GetProperty("itemID").GetInt64() == 950).GetProperty("salePrice").GetDecimal());   // a supplier is offered raw materials
+        Assert.Equal(950, Data(await c.GetItemOptions("group:20", invoiceType: "Inward")).GetProperty("items").EnumerateArray().Single().GetProperty("itemID").GetInt64());
+        Assert.IsType<BadRequestObjectResult>(await c.GetItemOptions("950"));   // a supplier is not an Outward customer
+    }
+
+    [Fact] public async Task AnInwardInvoice_IsMarkedInTheList_AndLeftOutOfSalesTotals()
+    {
+        var f = await Setup(100); var inward = await AddPass(f.Db, "Inward"); var outward = await AddPass(f.Db); var c = AsBoss(f);
+        Assert.True(Ok(await c.Save(Inward(inward.Id, 40)))); Assert.True(Ok(await c.Save(Invoice(outward.Id, 10)))); Assert.True(Ok(await c.Save(Invoice(null, 2))));
+        var list = Data(c.GetSales(null, null, null));
+        Assert.Equal(3, list.GetProperty("totalCount").GetInt32()); Assert.Equal(12 * 45, list.GetProperty("totalNet").GetDecimal());
+        var marked = list.GetProperty("data").EnumerateArray().Single(x => x.GetProperty("IsInward").GetBoolean());
+        Assert.Equal("IGP-" + inward.Id.ToString("D6"), marked.GetProperty("GatePassNumber").GetString());
+        Assert.Equal(2, await f.Db.SaleInvoice.Counted().CountAsync());
+    }
+
+    [Fact] public async Task AGatePass_MustMatchTheInvoiceType()
+    {
+        var f = await Setup(100); var inward = await AddPass(f.Db, "Inward"); var outward = await AddPass(f.Db); var c = AsBoss(f);
+        var mixed = Invoice(null, 5); mixed.GatePassIds = [outward.Id, inward.Id];
+        var r = await c.Save(mixed); Assert.False(Ok(r)); Assert.Contains("Outward gate pass", Message(r));
+        var wrong = await c.Save(Inward(outward.Id, 5)); Assert.False(Ok(wrong)); Assert.Contains("Inward gate pass", Message(wrong));
+        Assert.Empty(await f.Db.SaleInvoice.ToListAsync()); Assert.Equal(100, await StockOf(f.Db));
+    }
+
+    [Fact] public async Task TheTypeOfASavedInvoice_CannotChange()
+    {
+        var f = await Setup(100); var c = AsBoss(f);
+        Assert.True(Ok(await c.Save(Invoice(null, 10)))); var id = (await f.Db.SaleInvoice.SingleAsync()).SaleId;
+        var edit = Inward(null, 10); edit.SaleId = id; var r = await c.Update(edit);
+        Assert.False(Ok(r)); Assert.Contains("type cannot be changed", Message(r)); Assert.Equal(90, await StockOf(f.Db)); Assert.False((await f.Db.SaleInvoice.SingleAsync()).IsInward);
+    }
+
+    [Fact] public async Task AnInwardInvoice_CannotBeReturned()
+    {
+        var f = await Setup(100); var c = AsBoss(f);
+        Assert.True(Ok(await c.Save(Inward(null, 10)))); var id = (await f.Db.SaleInvoice.SingleAsync()).SaleId;
+        var back = new SaleReturnViewModel { CustomerID = "900", BranchID = 1, PaymentMode = 0, ReturnDate = DateTime.Today, OriginalSaleId = id, Items = [new() { ItemId = 900, Quantity = 1, SalePrice = 45 }] };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => InvoiceValidation.Validate(f.Db, back));
+        Assert.Contains("Inward invoice", error.Message);
+    }
+
+    [Fact] public async Task EditingAnOutwardInvoice_MayPickTheCustomerGroupAgain()
+    {
+        var f = await Setup(100); f.Db.ItemCategory.Add(new ItemCategory { CategoryId = 7, CategoryName = "Hi Sun", GroupType = "FinishedGoods", IsActive = true });
+        f.Db.Items.Add(new Items { ItemID = 970, ItemName = "Hi Sun box", CategoryID = 7, IsActive = true, StockUnit = "pcs", ItemType = "FinishedGoods" }); await f.Db.SaveChangesAsync();
+        SaleInvoiceViewModel Model() { var m = Invoice(null, 5, customer: "group:7"); m.Items = [new() { ItemId = 970, Desc = "Hi Sun box", Quantity = 5, SalePrice = 10 }]; return m; }
+        var c = AsBoss(f); var saved = await c.Save(Model()); Assert.True(Ok(saved), Message(saved));
+        var edit = Model(); edit.SaleId = (await f.Db.SaleInvoice.SingleAsync()).SaleId; var r = await c.Update(edit); Assert.True(Ok(r), Message(r));
+    }
+
+    [Fact] public void AGatePass_LeavesTheInvoiceWithItsRows_NotThroughASeparateButton()
+    {
+        Assert.DoesNotContain("Remove gate pass", Source(Path.Combine("Views", "Sale", "Index.cshtml")));
+        var js = Source(Path.Combine("wwwroot", "js", "saleinvoice.js")); Assert.DoesNotContain("unlinkGatePass", js); Assert.Contains("dropUnusedPasses();", js);
+    }
+
+    [Fact] public void TheSaleScreen_HasTheTypeChoice_AndShowsNoIdColumnInItsPopups()
+    {
+        var view = Source(Path.Combine("Views", "Sale", "Index.cshtml"));
+        Assert.Contains("value=\"Outward\"", view); Assert.Contains("value=\"Inward\"", view); Assert.DoesNotContain(">ID</th>", view); Assert.DoesNotContain(">Item ID</th>", view);
+        var js = Source(Path.Combine("wwwroot", "js", "saleinvoice.js")); Assert.Contains("/Sale/GetInwardParties", js); Assert.Contains("IsInward", js); Assert.DoesNotContain("printing only", js);
+        foreach (var page in new[] { "Purchase", "PurchaseReturn", "SaleReturn" }) { var other = Source(Path.Combine("Views", page, "Index.cshtml")); Assert.DoesNotContain(">ID</th>", other); Assert.DoesNotContain(">Item ID</th>", other); }
+        foreach (var script in new[] { "saleinvoice.js", "salereturn.js", "purchasereturn.js", "purchaseinvoice.js", "costsheet.js" })
+        {
+            var text = Source(Path.Combine("wwwroot", "js", script));
+            Assert.DoesNotContain("<td>${item.itemId}</td>", text); Assert.DoesNotContain("<td>${item.itemID}</td>", text); Assert.DoesNotContain("partyId}</td>", text); Assert.DoesNotContain("groupId}</td>", text);
+        }
     }
 
     [Fact] public async Task ProductionOrderAndGatePass_CannotBeCombined()
@@ -209,15 +373,15 @@ public class GatePassSaleTests
     }
 
     // ---- the picker ----
-    [Fact] public async Task ThePickerLists_OnlyFreeOutwardPassesOfThatCustomer_WithPrices()
+    [Fact] public async Task ThePickerLists_ThatCustomersLivePasses_WithPrices()
     {
         var f = await Setup(0); var c = AsBoss(f);
         var free = await AddPass(f.Db, price: 52); var withoutPrice = await AddPass(f.Db, itemId: 901, qty: 3); var taken = await AddPass(f.Db);
-        await AddPass(f.Db, "Inward"); await AddPass(f.Db, cancelled: true);
+        await AddPass(f.Db, "Inward", price: 30); await AddPass(f.Db, cancelled: true);
         var other = await AddPass(f.Db, party: "Dup Name", partyId: 901); var unlinked = await AddPass(f.Db, party: "Acme Traders", partyId: null);
         Assert.True(Ok(await c.Save(Invoice(taken.Id, 5))));
         var passes = Data(await c.GetGatePasses("900")).GetProperty("passes").EnumerateArray().ToList();
-        Assert.Equal(new[] { free.Id, withoutPrice.Id, taken.Id }.OrderBy(i => i), passes.Select(p => p.GetProperty("id").GetInt32()).OrderBy(i => i));   // an invoiced pass stays listed; not another customer's pass, not one with no customer link
+        Assert.Equal(new[] { free.Id, withoutPrice.Id, taken.Id }.OrderBy(i => i), passes.Select(p => p.GetProperty("id").GetInt32()).OrderBy(i => i));   // an invoiced pass stays listed; not an Inward pass, not another customer's pass, not one with no customer link
         Assert.Equal(52, passes.Single(p => p.GetProperty("id").GetInt32() == free.Id).GetProperty("lines")[0].GetProperty("price").GetDecimal());
         Assert.Equal(10, passes.Single(p => p.GetProperty("id").GetInt32() == withoutPrice.Id).GetProperty("lines")[0].GetProperty("price").GetDecimal());   // falls back to the item's sale price
         Assert.Equal(new[] { other.Id }, Data(await c.GetGatePasses("901")).GetProperty("passes").EnumerateArray().Select(p => p.GetProperty("id").GetInt32()));

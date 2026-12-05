@@ -32,6 +32,54 @@ let linkedPasses = [];
 const allowShortStock = true;
 const gatePassMode = () => linkedPasses.length > 0;
 const passNumbers = () => linkedPasses.map(p => p.number).join(', ');
+// Outward is a normal sale. Inward is for suppliers and others named on Inward gate passes; it changes no stock or accounts.
+const typeInputs = () => [...document.querySelectorAll('input[name="invoiceType"]')];
+const invoiceType = () => typeInputs().find(i => i.checked)?.value || 'Outward';
+const inward = () => invoiceType() === 'Inward';
+const partyWord = () => inward() ? 'party' : 'customer';
+const typeQuery = () => '&invoiceType=' + invoiceType();
+const stockNote = () => inward() ? '' : 'Stock may go below zero.';
+
+// Words on the screen follow the chosen type.
+function applyInvoiceType() {
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('partyLabel', inward() ? 'Party' : 'Customer Account');
+    set('partyDetailsLabel', inward() ? 'Party Details' : 'Customer Details');
+    set('priceHeader', inward() ? 'Purchase Price' : 'Sale Price');
+    set('popupPriceHeader', inward() ? 'Purchase Price' : 'Sale Price');
+    set('customerModalTitle', inward() ? 'Select Party' : 'Select Customer');
+    set('selectCustomerBtn', inward() ? '✓ Select Party' : '✓ Select Customer');
+    document.getElementById('customerAccount').placeholder = 'Search ' + partyWord() + '...';
+    document.getElementById('customerDetails').placeholder = (inward() ? 'Party' : 'Customer') + ' details...';
+    document.getElementById('customerSearchInput').placeholder = '🔍 Search by name or phone...';
+    document.getElementById('customerGroupFilter').hidden = inward();
+}
+
+function setInvoiceType(type, locked) {
+    typeInputs().forEach(i => { i.checked = i.value === type; i.disabled = locked; });
+    applyInvoiceType();
+}
+
+function clearPartyAndItems() {
+    for (const id of ['customerAccount', 'hftxtCustomerId', 'customerDetails', 'refNo']) document.getElementById(id).value = '';
+    selectedCustomer = null; customerGroupId = null; linkedPasses = []; allItems = []; allCustomers = []; itemLookupVersion++;
+    document.getElementById('customerGroupFilter').value = '';
+    document.getElementById('itemsBody').replaceChildren(); rowCounter = 0; addNewRow();
+    showGatePassBox('');
+    calculateTotals();
+}
+
+async function onInvoiceTypeChange() {
+    const chosen = invoiceType();
+    const used = document.getElementById('hftxtCustomerId').value || [...document.querySelectorAll('#itemsBody tr')].some(r => r.cells[1].querySelector('input').value || r.dataset.fromPass);
+    if (used && !await confirmDialog('Change to ' + chosen + '? The ' + (chosen === 'Inward' ? 'customer' : 'party') + ' and items on this invoice will be cleared.')) {
+        setInvoiceType(chosen === 'Inward' ? 'Outward' : 'Inward', false);
+        return;
+    }
+    clearPartyAndItems();
+    applyInvoiceType();
+}
+document.querySelectorAll('input[name="invoiceType"]').forEach(i => i.addEventListener('change', onInvoiceTypeChange));
 
 // ── Init ────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async function () {
@@ -39,8 +87,9 @@ window.addEventListener('DOMContentLoaded', async function () {
     if (id) {
         editId = parseInt(id);
         await loadInvoiceForEdit(editId);
-        showGatePassBox(gatePassMode() ? 'Made from gate pass ' + passNumbers() + '. Stock may go below zero.' : '');
+        showGatePassBox(gatePassMode() ? 'Made from gate pass ' + passNumbers() + '. ' + stockNote() : '');
     } else {
+        applyInvoiceType();
         addNewRow();
         loadNextInvoiceNumber();
     }
@@ -54,9 +103,11 @@ async function loadInvoiceForEdit(id) {
         const inv = await res.json();
         savedProductionOrderId = inv.productionOrderId || null;
         linkedPasses = (inv.gatePasses || []).map(p => ({ id: p.id, number: p.number }));
+        // A saved invoice keeps its type.
+        setInvoiceType(inv.isInward ? 'Inward' : 'Outward', true);
 
         const header = document.querySelector('.page-header h2');
-        if (header) header.textContent = '✏️ Edit Sale Invoice #' + inv.saleId;
+        if (header) header.textContent = '✏️ Edit ' + (inv.isInward ? 'Inward' : 'Sale') + ' Invoice #' + inv.saleId;
 
         document.getElementById('invoiceNo').value   = inv.saleId;
         document.getElementById('refNo').value        = inv.refNo || '';
@@ -94,7 +145,7 @@ async function loadInvoiceForEdit(id) {
             row.cells[5].querySelector('input').value = parseFloat(it.salePrice || 0).toFixed(2);
             row.cells[6].querySelector('input').value = it.discPer || 0;
             setSaleUnit(row,it.stockUnit);
-            if (gatePassMode()) row.dataset.fromPass = '1';
+            if (gatePassMode()) { row.dataset.fromPass = '1'; row.dataset.passes = linkedPasses.map(p => p.id).join(' '); }
             calculateRowTotal(row);
         });
         if ((inv.items || []).length === 0) addNewRow();
@@ -119,7 +170,7 @@ function addNewRow() {
         <td>${rowCounter}</td>
         <td>
             <div style="display: flex; align-items: center; gap: 0.3rem;">
-                <input type="text" class="table-input" placeholder="ID" readonly style="flex: 1;">
+                <input type="hidden" class="table-input" placeholder="ID" readonly style="flex: 1;">
                 <button type="button" class="item-lookup-icon" onclick="openItemLookup(this)">🔍</button>
             </div>
         </td>
@@ -148,15 +199,26 @@ function addNewRow() {
 }
 
 async function removeRow(row) {
-    if (document.getElementById('itemsBody').rows.length > 1) {
-        if (await confirmDialog('Remove this item?', { danger: true })) {
-            row.remove();
-            updateRowNumbers();
-            calculateTotals();
-        }
-    } else {
-        await alertDialog('At least one row is required!', { type: 'warning' });
-    }
+    const only = document.getElementById('itemsBody').rows.length === 1;
+    // The last row stays unless it carries a gate pass, which is removed with it.
+    if (only && !row.dataset.passes) { await alertDialog('At least one row is required!', { type: 'warning' }); return; }
+    if (!await confirmDialog('Remove this item?', { danger: true })) return;
+    row.remove();
+    if (only) addNewRow();
+    dropUnusedPasses();
+    updateRowNumbers();
+    calculateTotals();
+}
+
+// A gate pass stays on the invoice only while at least one of its rows does.
+function dropUnusedPasses() {
+    const used = new Set([...document.querySelectorAll('#itemsBody tr')].flatMap(r => (r.dataset.passes || '').split(' ')));
+    const gone = linkedPasses.filter(p => !used.has(String(p.id)));
+    if (!gone.length) return;
+    linkedPasses = linkedPasses.filter(p => used.has(String(p.id)));
+    const ref = document.getElementById('refNo');
+    if (gone.some(p => p.number === ref.value)) ref.value = linkedPasses[0]?.number || '';
+    showGatePassBox(gatePassMode() ? 'Gate pass ' + passNumbers() + ' is on this invoice.' : '');
 }
 
 function updateRowNumbers() {
@@ -243,12 +305,13 @@ function resetForm() {
     savedProductionOrderId = null;
     linkedPasses = [];
     document.getElementById('btnCustomerAccount').disabled = false;
+    setInvoiceType(invoiceType(), false);
     showGatePassBox('');
     document.querySelector('#saleForm button[type="submit"]').disabled = false;
     const header = document.querySelector('.page-header h2');
     if (header) header.textContent = '🛒 Sale Invoice';
     document.getElementById('refNo').value           = '';
-    document.getElementById('invoiceDate').value     = new Date().toISOString().split('T')[0];
+    document.getElementById('invoiceDate').value     = localDate();
     document.getElementById('customerAccount').value = '';
     document.getElementById('hftxtCustomerId').value = '';
     document.getElementById('customerDetails').value = '';
@@ -272,11 +335,10 @@ function resetForm() {
     loadNextInvoiceNumber();
 }
 
-// Shows the linked gate pass above the form; the customer is fixed by the pass until it is removed.
+// Shows the linked gate passes above the form.
 function showGatePassBox(text) {
     document.getElementById('gatePassBox').hidden = !gatePassMode();
     if (text !== undefined) document.getElementById('gatePassInfo').textContent = text;
-    document.getElementById('btnCustomerAccount').disabled = gatePassMode();
 }
 
 // Status line inside the item popup: shows what was just added, so it is clear the popup keeps taking items.
@@ -288,14 +350,14 @@ async function loadGatePassOptions(customer, version) {
     select.replaceChildren(new Option('Gate pass (optional)', ''));
     gatePasses = [];
     try {
-        const response = await fetch('/Sale/GetGatePasses?customer=' + encodeURIComponent(customer) + (editId ? '&saleId=' + editId : ''));
+        const response = await fetch('/Sale/GetGatePasses?customer=' + encodeURIComponent(customer) + (editId ? '&saleId=' + editId : '') + typeQuery());
         const data = await response.json();
         if (version !== itemLookupVersion) return;
         // No permission to read gate passes: the dropdown stays empty.
         if (response.status === 403) return;
         if (!response.ok || !data.success) { select.add(new Option('Gate passes could not be loaded', '')); select.options[1].disabled = true; return; }
         gatePasses = data.passes || [];
-        if (!gatePasses.length) { select.add(new Option('No open gate pass for this customer', '')); select.options[1].disabled = true; return; }
+        if (!gatePasses.length) { select.add(new Option('No ' + invoiceType() + ' gate pass for this ' + partyWord(), '')); select.options[1].disabled = true; return; }
         for (const p of gatePasses) select.add(new Option(p.passNumber + ' — ' + p.passDate + ' — ' + p.lines.length + ' item(s)' + (p.invoiceCount ? ' — invoiced ' + p.invoiceCount + 'x' : ''), p.id));
     } catch (error) { select.add(new Option('Gate passes could not be loaded', '')); select.options[1].disabled = true; }
 }
@@ -323,7 +385,7 @@ function renderPicked() {
     body.replaceChildren();
     if (!pickedRows.length) {
         const tr = document.createElement('tr'); const td = document.createElement('td');
-        td.colSpan = 6; td.style.cssText = 'text-align:center;padding:2rem;'; td.textContent = 'Nothing added yet. Choose a gate pass or an item above.';
+        td.colSpan = 5; td.style.cssText = 'text-align:center;padding:2rem;'; td.textContent = 'Nothing added yet. Choose a gate pass or an item above.';
         tr.appendChild(td); body.appendChild(tr);
     }
     for (const row of pickedRows) {
@@ -337,7 +399,7 @@ function renderPicked() {
         remove.type = 'button'; remove.className = 'picked-remove'; remove.textContent = '✖'; remove.title = 'Remove';
         remove.onclick = () => { pickedRows = pickedRows.filter(r => r !== row); renderPicked(); };
         const tr = document.createElement('tr');
-        for (const c of [fromPass ? (row.line.itemId ?? '-') : row.item.itemID, name, qty, price.toFixed(2), fromPass ? row.pass.passNumber : 'Added', remove]) {
+        for (const c of [name, qty, price.toFixed(2), fromPass ? row.pass.passNumber : 'Added', remove]) {
             const td = document.createElement('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td);
         }
         body.appendChild(tr);
@@ -385,17 +447,19 @@ function rowWithItem(itemId) {
 // Adds the pass's lines next to any items already on the invoice.
 function addGatePassLines(pass) {
     linkedPasses.push({ id: pass.id, number: pass.passNumber });
+    const tag = row => { row.dataset.passes = [row.dataset.passes, pass.id].filter(Boolean).join(' '); };
     if (document.getElementById('posBranch')) document.getElementById('posBranch').value = pass.branchId;
     if (!document.getElementById('refNo').value) document.getElementById('refNo').value = pass.passNumber;
     const noItem = [];
     for (const line of pass.lines) {
         const same = line.itemId && rowWithItem(line.itemId);
         if (same) {
-            const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + Number(line.quantity); calculateRowTotal(same);
+            const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + Number(line.quantity); calculateRowTotal(same); tag(same);
             continue;
         }
         const row = freeRow();
         row.dataset.fromPass = '1';
+        tag(row);
         setSaleUnit(row, line.unit);
         row.cells[3].querySelector('input').value = line.availStock;
         const qty = row.cells[4].querySelector('input'); qty.value = line.quantity; qty.removeAttribute('max');
@@ -411,7 +475,7 @@ function addGatePassLines(pass) {
     }
     updateRowNumbers();
     showGatePassBox('Gate pass ' + passNumbers() + ' added (last: ' + pass.passNumber + ', ' + pass.lines.length + ' line(s)). '
-        + (noItem.length ? 'Pick an item for row ' + noItem.map(n => n.row.cells[0].textContent + ' (' + n.description + ')').join(', ') + '. ' : '') + 'Stock may go below zero.');
+        + (noItem.length ? 'Pick an item for row ' + noItem.map(n => n.row.cells[0].textContent + ' (' + n.description + ')').join(', ') + '. ' : '') + stockNote());
     calculateTotals();
 }
 
@@ -419,7 +483,7 @@ function addGatePassLines(pass) {
 function loadItemPicker() {
     const select = document.getElementById('itemPickSelect');
     const term = (document.getElementById('itemSearchInput')?.value || '').trim().toLowerCase();
-    select.replaceChildren(new Option('All items of this customer', ''));
+    select.replaceChildren(new Option('All items of this ' + partyWord(), ''));
     for (const i of allItems) {
         if (term && !(i.itemName.toLowerCase().includes(term) || (i.barcode || '').toLowerCase().includes(term) || (i.categoryName || '').toLowerCase().includes(term))) continue;
         select.add(new Option(i.itemName, i.itemID));
@@ -435,21 +499,11 @@ async function onItemPick() {
 
 // Adds the item as a row of the popup table; it reaches the invoice on Select Item.
 function addItemFromPopup(item) {
-    if (item.itemType !== 'FinishedGoods' || customerGroupId && item.categoryID !== customerGroupId) { popupStatus('This item is not in the customer group.'); return; }
+    if (!inward() && (item.itemType !== 'FinishedGoods' || customerGroupId && item.categoryID !== customerGroupId)) { popupStatus('This item is not in the customer group.'); return; }
     if (pickedRows.some(r => (r.pass ? r.line.itemId : r.item.itemID) == item.itemID)) { popupStatus('"' + item.itemName + '" is already in the list. Change its quantity there.'); return; }
     pickedRows.push({ item, qty: 1 });
     renderPicked();
     popupStatus('Added: ' + item.itemName + '. Add more, or press Select Item.');
-}
-
-async function unlinkGatePass() {
-    if (!await confirmDialog('Remove the gate pass items (' + passNumbers() + ') from this invoice?')) return;
-    linkedPasses = [];
-    document.querySelectorAll('#itemsBody tr[data-from-pass]').forEach(r => r.remove());
-    if (!document.querySelector('#itemsBody tr')) addNewRow();
-    updateRowNumbers();
-    showGatePassBox('');
-    calculateTotals();
 }
 
 // ── New invoice ─────────────────────────────────────────────────────────────
@@ -465,7 +519,7 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
 
     const customerId = document.getElementById('hftxtCustomerId').value;
     if (!customerId) {
-        await alertDialog('Please select a customer!', { type: 'warning' });
+        await alertDialog('Please select a ' + partyWord() + '!', { type: 'warning' });
         return;
     }
 
@@ -502,7 +556,7 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
         await alertDialog('⚠️ Insufficient stock:\n\n' + stockErrors.join('\n'));
         return;
     }
-    if (stockErrors.length > 0 && !await confirmDialog('Stock will go below zero for:\n\n' + stockErrors.join('\n') + '\n\nSave the invoice anyway?')) return;
+    if (stockErrors.length > 0 && !inward() && !await confirmDialog('Stock will go below zero for:\n\n' + stockErrors.join('\n') + '\n\nSave the invoice anyway?')) return;
 
     // Build items array (skip empty rows)
     const items = [];
@@ -524,6 +578,7 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
 
     const payload = {
         SaleId:      editId,
+        IsInward:    inward(),
         ProductionOrderId: savedProductionOrderId || null,
         GatePassId:  linkedPasses[0]?.id || null,
         GatePassIds: linkedPasses.map(p => p.id),
@@ -589,22 +644,24 @@ function closeCustomerModal() {
 
 function loadCustomers() {
     const tbody = document.getElementById('customerTableBody');
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 2rem;">Loading customers...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem;">Loading customers...</td></tr>';
 
-    fetch('/Sale/GetCustomerGroups')
+    const type = invoiceType();
+    fetch(inward() ? '/Sale/GetInwardParties' : '/Sale/GetCustomerGroups')
         .then(response => response.json())
         .then(data => {
+            if (type !== invoiceType()) return;
             if (data.success && data.customers && data.customers.length > 0) {
                 allCustomers = data.customers;
                 const groups=document.getElementById('customerGroupFilter'),value=groups.value;groups.replaceChildren(new Option('All Groups — Finished Goods',''));
-                for(const c of allCustomers)groups.add(new Option(c.partyName,c.groupId));groups.value=value;searchCustomers();
+                if(!inward())for(const c of allCustomers)groups.add(new Option(c.partyName,c.groupId));groups.value=value;searchCustomers();
             } else {
                 showCustomerEmptyState();
             }
         })
         .catch(error => {
             console.error('Error loading customers:', error);
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading customers. Please try again.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading customers. Please try again.</td></tr>';
         });
 }
 
@@ -621,13 +678,12 @@ function displayCustomers(customers) {
         const row = document.createElement('tr');
         row.setAttribute('data-customer-id', customer.partyId);
         row.innerHTML = `
-            <td>${customer.partyId}</td>
             <td>${escapeHtml(customer.partyName)}</td>
             <td><span class="party-badge party-badge-${customer.partyType}">${formatPartyType(customer.partyType)}</span></td>
             <td>${escapeHtml(customer.contactPerson || '-')}</td>
             <td>${escapeHtml(customer.phone || '-')}</td>
             <td>${escapeHtml(customer.email || '-')}</td>
-            <td>${parseFloat(customer.openingBalance || 0).toFixed(2)}</td>
+            <td>${inward() ? '-' : parseFloat(customer.openingBalance || 0).toFixed(2)}</td>
         `;
         row.addEventListener('click', function () {
             selectCustomerRow(this, customer);
@@ -645,6 +701,9 @@ function formatPartyType(type) {
     if (type === 'supplier') return 'Supplier';
     if (type === 'customer') return 'Customer';
     if (type === 'both')     return 'Both';
+    if (type === 'rawgroup') return 'Raw Material group';
+    if (type === 'fggroup')  return 'Finished Goods group';
+    if (type === 'passname') return 'Gate pass name';
     return type;
 }
 
@@ -659,8 +718,9 @@ function selectCustomer() {
     if (!selectedCustomer) return;
 
     const old=document.getElementById('hftxtCustomerId').value;
-    if(customerGroupId!==selectedCustomer.groupId&&old){document.getElementById('itemsBody').replaceChildren();rowCounter=0;addNewRow();allItems=[];itemLookupVersion++;}
-    customerGroupId=selectedCustomer.groupId;
+    const changed=inward()?old!==String(selectedCustomer.partyId):customerGroupId!==selectedCustomer.groupId;
+    if(changed&&old){document.getElementById('itemsBody').replaceChildren();rowCounter=0;addNewRow();allItems=[];itemLookupVersion++;dropUnusedPasses();}
+    customerGroupId=selectedCustomer.groupId??null;
     document.getElementById('hftxtCustomerId').value    = selectedCustomer.partyId;
     document.getElementById('customerAccount').value   = selectedCustomer.partyName;
 
@@ -710,13 +770,13 @@ function closeItemModal() {
 }
 
 async function loadItems() {
-    allItems=[];document.getElementById('categoryFilter').replaceChildren(new Option('Gate pass (optional)',''));document.getElementById('itemPickSelect').replaceChildren(new Option('All items of this customer',''));popupStatus('');
+    allItems=[];document.getElementById('categoryFilter').replaceChildren(new Option('Gate pass (optional)',''));document.getElementById('itemPickSelect').replaceChildren(new Option('All items of this '+partyWord(),''));popupStatus('');
     const version=++itemLookupVersion,customer=document.getElementById('hftxtCustomerId').value,tbody=document.getElementById('itemTableBody');
     clearPicked();selectedItem=null;
     try{
         if(!customer)throw new Error('Select the customer account first.');
         loadGatePassOptions(customer,version);
-        let page=1,items=[],data;do{const url='/Sale/GetItemOptions?customer='+encodeURIComponent(customer)+'&branchId='+encodeURIComponent(document.getElementById('posBranch')?.value||1)+'&page='+page++;
+        let page=1,items=[],data;do{const url='/Sale/GetItemOptions?customer='+encodeURIComponent(customer)+'&branchId='+encodeURIComponent(document.getElementById('posBranch')?.value||1)+'&page='+(page++)+typeQuery();
             const response=await fetch(url);data=await response.json();if(!response.ok||!data.success)throw new Error(data.message||'Items unavailable');items.push(...data.items);
         }while(data.items.length&&items.length<data.totalCount);
         if(version!==itemLookupVersion||customer!==document.getElementById('hftxtCustomerId').value||!document.getElementById('itemModal').classList.contains('show'))return;
@@ -731,7 +791,7 @@ function setSaleUnit(row,unit){
 
 async function selectItem() {
     if (!selectedItem || !currentRow) return;
-    if(selectedItem.itemType!=='FinishedGoods'||customerGroupId&&selectedItem.categoryID!==customerGroupId){await alertDialog('Choose an item from the selected Finished Goods group.');return;}
+    if(!inward()&&(selectedItem.itemType!=='FinishedGoods'||customerGroupId&&selectedItem.categoryID!==customerGroupId)){await alertDialog('Choose an item from the selected Finished Goods group.');return;}
 
     // ── Prevent duplicate item rows ───────────────────────────────────────
     const allRows = document.querySelectorAll('#itemsBody tr');
@@ -781,7 +841,7 @@ document.addEventListener('keydown', function (e) {
 document.getElementById('scanInput')?.addEventListener('keydown', async e => {
     if (e.key !== 'Enter') return; e.preventDefault();
     const code = e.target.value.trim(); if (!code) return;
-    const result = await fetch('/Sale/GetItemOptions?customer='+encodeURIComponent(document.getElementById('hftxtCustomerId').value)+'&branchId='+encodeURIComponent(document.getElementById('posBranch')?.value||1)+'&search=' + encodeURIComponent(code));
+    const result = await fetch('/Sale/GetItemOptions?customer='+encodeURIComponent(document.getElementById('hftxtCustomerId').value)+'&branchId='+encodeURIComponent(document.getElementById('posBranch')?.value||1)+'&search=' + encodeURIComponent(code) + typeQuery());
     if (!result.ok) return;
     const data = await result.json(); const item = data.items?.find(i => i.barcode === code);
     if (!item) { await alertDialog('Barcode not found.', {type:'warning'}); return; }

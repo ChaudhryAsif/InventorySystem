@@ -573,39 +573,129 @@
     cursor: not-allowed;
 }
 
-/* ── Customer statement sheet ───────────────────────────────────────── */
-.ac-sheet-head {
-    border-collapse: collapse;
-    margin-bottom: 16px;
-    min-width: 360px;
+/* ── Party statement sheet ──────────────────────────────────────────── */
+.st-sheet {
     background: #fff;
     color: #1f2937;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 20px;
 }
 
-.ac-sheet-head th,
-.ac-sheet-head td {
-    border: 1px solid #cbd5e1;
-    padding: 6px 14px;
-    text-align: left;
+.st-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-bottom: 3px solid #1e3a5f;
+    padding-bottom: 10px;
 }
 
-.ac-sheet-head th {
-    background: #f1f5f9;
+.st-head .company-print-header {
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.st-title {
+    text-align: right;
+}
+
+.st-title p {
+    margin: 0;
+    font-size: 0.78rem;
+    color: #64748b;
+}
+
+.st-label {
+    display: block;
+    font-size: 0.68rem;
     font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #64748b;
 }
 
-.ac-sheet-head td {
-    font-weight: 700;
+.st-party {
+    margin: 12px 0;
+}
+
+.st-name {
+    display: block;
+    font-size: 1.05rem;
+}
+
+.st-contact {
+    font-size: 0.78rem;
+    color: #64748b;
+}
+
+.st-summary {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 14px;
+}
+
+.st-summary > div {
+    padding: 8px 14px;
+    border-left: 1px solid #cbd5e1;
+}
+
+.st-summary > div:first-child {
+    border-left: 0;
+}
+
+.st-summary strong {
+    display: block;
+    font-size: 1.05rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.st-summary .st-balance {
+    background: #1e3a5f;
+    color: #fff;
+}
+
+.st-summary .st-balance .st-label {
+    color: #cbd5e1;
+}
+
+.st-sheet .ac-table-card {
+    box-shadow: none;
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+}
+
+.ac-table.ac-sheet thead tr {
+    background: #1e3a5f;
 }
 
 .ac-table.ac-sheet th,
 .ac-table.ac-sheet td {
-    border: 1px solid #dbe2ea;
     padding: 6px 8px;
 }
 
+.ac-table.ac-sheet tbody tr {
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.ac-table.ac-sheet tbody tr:nth-child(even) {
+    background: #f8fafc;
+}
+
+.ac-table.ac-sheet tbody tr.st-total {
+    background: #eef2f7;
+    border-top: 2px solid #1e3a5f;
+    border-bottom: 2px solid #1e3a5f;
+    font-weight: 700;
+}
+
 /* Plain digits: the monospace face prints too faint on a full page of figures. */
-.ac-sheet-head .ac-num,
 .ac-table.ac-sheet .ac-num {
     font-family: inherit;
 }
@@ -614,6 +704,61 @@
 .ac-table.ac-sheet td.ac-num,
 .ac-table.ac-sheet td:nth-child(8) {
     white-space: nowrap;
+}
+
+body.pdf-exporting .st-sheet {
+    border: 0;
+    padding: 0;
+}
+
+body.pdf-exporting #ledgerPage {
+    padding: 0;
+    margin: 0;
+    max-width: none;
+}
+
+/* PDF is plain black and white, as the client prints it; keep in step with the print rules below. */
+body.pdf-exporting .st-sheet,
+body.pdf-exporting .st-sheet * {
+    color: #000 !important;
+}
+
+body.pdf-exporting .st-head {
+    border-bottom: 2px solid #000;
+}
+
+body.pdf-exporting .st-summary,
+body.pdf-exporting .st-summary > div {
+    border-color: #999;
+}
+
+body.pdf-exporting .st-summary .st-balance {
+    background: #fff;
+    border: 2px solid #000;
+}
+
+body.pdf-exporting .ac-table.ac-sheet tr {
+    background: #fff !important;
+}
+
+body.pdf-exporting .ac-table.ac-sheet thead tr {
+    border-top: 1px solid #000;
+    border-bottom: 1px solid #000;
+}
+
+body.pdf-exporting .ac-table.ac-sheet tbody tr {
+    border-bottom: 1px solid #bbb;
+}
+
+body.pdf-exporting .ac-table.ac-sheet tbody tr.st-total {
+    border-top: 1px solid #000;
+    border-bottom: 3px double #000;
+}
+
+@media (max-width: 700px) {
+    .st-summary {
+        grid-template-columns: 1fr 1fr;
+    }
 }
 
 /* ── Print header (hidden on screen, shown when printing / PDF) ─────── */
@@ -733,15 +878,59 @@
         font-size: 0.78rem;
     }
 
-    .ac-sheet-head th {
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
+    .st-sheet {
+        border: 0;
+        padding: 0;
+    }
+
+    .st-summary {
+        grid-template-columns: repeat(4, 1fr);
+    }
+
+    /* Printed statement is plain black and white. */
+    .st-sheet,
+    .st-sheet * {
+        color: #000 !important;
+    }
+
+    .st-head {
+        border-bottom: 2px solid #000;
+    }
+
+    .st-summary,
+    .st-summary > div {
+        border-color: #999;
+    }
+
+    .st-summary .st-balance {
+        background: #fff;
+        border: 2px solid #000;
     }
 
     .ac-table.ac-sheet th,
     .ac-table.ac-sheet td {
         padding: 5px 6px;
         font-size: 0.74rem;
+    }
+
+    .ac-table.ac-sheet tr {
+        background: #fff !important;
+        break-inside: avoid;
+    }
+
+    .ac-table.ac-sheet thead tr {
+        background: #fff !important;
+        border-top: 1px solid #000;
+        border-bottom: 1px solid #000;
+    }
+
+    .ac-table.ac-sheet tbody tr {
+        border-bottom: 1px solid #bbb;
+    }
+
+    .ac-table.ac-sheet tbody tr.st-total {
+        border-top: 1px solid #000;
+        border-bottom: 3px double #000;
     }
 
     .ac-row-debit {

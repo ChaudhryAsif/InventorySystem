@@ -144,7 +144,7 @@ function addPlyRow(plyName = '', spec = '', gsm = '', rate = '', kgs = '', itemI
         <td style="text-align:center;color:#6b7280;font-size:.8rem;">${plyCounter}</td>
         <td>
             <div style="display:flex;align-items:center;gap:.2rem;">
-                <input type="text" class="ply-input" placeholder="ID"
+                <input type="hidden" class="ply-input" placeholder="ID"
                        value="${escAttr(itemId)}" readonly
                        style="width:45px;text-align:center;font-size:.75rem;">
                 <button type="button" class="item-lookup-icon"
@@ -688,7 +688,7 @@ async function resetForm() {
     if (!(await confirmDialog('Reset form? All unsaved changes will be lost.'))) return;
     if (typeof clearCostSheetExcel === 'function') clearCostSheetExcel();
 
-    setVal('sheetDate', new Date().toISOString().split('T')[0]);
+    setVal('sheetDate', localDate());
     setSelect('status', 'Draft');
     setSelect('branchId', '1');
     setVal('itemName', '');
@@ -763,7 +763,7 @@ function closePlyItemModal() {
 
 function loadPlyItems() {
     const tbody = document.getElementById('plyItemTableBody');
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;">Loading...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:2rem;">Loading...</td></tr>';
 
     fetch('/CostSheet/GetItemsForPly')
         .then(r => r.json())
@@ -778,7 +778,7 @@ function loadPlyItems() {
             }
         })
         .catch(() => {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:#dc3545;">Error loading items.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:2rem;color:#dc3545;">Error loading items.</td></tr>';
         });
 }
 
@@ -827,8 +827,8 @@ function renderPlyItems(items) {
         else stockBadge = `<span class="stock-badge stock-badge-out">${stock}</span>`;
 
         const tr = document.createElement('tr');
+        tr.dataset.itemId = item.itemId;
         tr.innerHTML = `
-            <td>${item.itemId}</td>
             <td><strong>${escHtml(item.itemName)}</strong></td>
             <td>${escHtml(item.categoryName)}</td>
             <td style="text-align:right;font-weight:600;color:#1e40af;">
@@ -1011,7 +1011,7 @@ function recalcClientCosting() {
         onCreated:async item=>{
             document.getElementById('plyItemSearch').value='';document.getElementById('plyCategoryFilter').value='';loadPlyItems();
             await ItemQuickCreate.waitFor(()=>allPlyItems.some(i=>String(i.itemId)===String(item.itemId)));
-            const found=allPlyItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#plyItemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            const found=allPlyItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#plyItemTableBody tr')].find(r=>r.dataset.itemId===String(item.itemId));
             if(found&&row){selectPlyItemRow(row,found);row.scrollIntoView({block:'nearest'});}
         }});
     document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();

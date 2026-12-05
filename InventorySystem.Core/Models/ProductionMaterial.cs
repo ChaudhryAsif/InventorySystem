@@ -17,7 +17,7 @@ namespace InventorySystem.Core.Models
         public int ProductionOrderId { get; set; }
         public long ItemId { get; set; }                // FK → Items
 
-        [StringLength(150)]
+        [StringLength(300)]
         public string? ItemName { get; set; }
 
         [StringLength(100)]

@@ -4,6 +4,8 @@ namespace InventorySystem.Models
     {
         public int? SaleId { get; set; }   // null/0 = new invoice, > 0 = edit
         public int? ProductionOrderId { get; set; }
+        public bool IsInward { get; set; }
+        public string? InwardPartyName { get; set; }   // filled by the server from the chosen party
         public int? GatePassId { get; set; }   // first gate pass, kept for older screens and reports
         public List<int>? GatePassIds { get; set; }   // every gate pass on the invoice
         public DateTime? SaleDate { get; set; }

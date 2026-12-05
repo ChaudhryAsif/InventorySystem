@@ -106,7 +106,7 @@ function addNewRow() {
             <td>${rowCounter}</td>
             <td>
                 <div style="display: flex; align-items: center; gap: 0.3rem;">
-                    <input type="text" class="table-input" placeholder="ID" inputmode="numeric" oninput="invalidatePurchaseItem(this)" onchange="resolvePurchaseItemId(this)" style="flex: 1;">
+                    <input type="hidden" class="table-input" placeholder="ID" inputmode="numeric" oninput="invalidatePurchaseItem(this)" onchange="resolvePurchaseItemId(this)" style="flex: 1;">
                     <button type="button" class="item-lookup-icon" onclick="openItemLookup(this)">🔍</button>
                 </div>
             </td>
@@ -220,7 +220,7 @@ function resetForm() {
 
     // --- Header fields ---
     document.getElementById('billNo').value = '';
-    document.getElementById('invoiceDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('invoiceDate').value = localDate();
     document.getElementById('supplierAccount').value = '';
     document.getElementById('hftxtSupplierId').value = '';
     document.getElementById('supplierDetails').value = '';
@@ -375,7 +375,7 @@ function loadSuppliers() {
     document.getElementById('selectSupplierBtn').disabled = true;
     document.getElementById('emptyState').style.display = 'none';
     const tbody = document.getElementById('supplierTableBody');
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem;">Loading groups...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem;">Loading groups...</td></tr>';
 
     // Fetch suppliers from your Parties controller
     fetch('/Purchase/GetSupplierGroups')
@@ -391,7 +391,7 @@ function loadSuppliers() {
         })
         .catch(error => {
             console.error('Error loading suppliers:', error);
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #dc3545;">Unable to load groups. Please try again.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #dc3545;">Unable to load groups. Please try again.</td></tr>';
         });
 }
 
@@ -434,7 +434,6 @@ function displaySuppliers(suppliers) {
         row.setAttribute('data-supplier-id', supplier.partyId);
         row.setAttribute('data-supplier-name', supplier.partyName);
         row.innerHTML = `
-                <td>${supplier.groupId}</td>
                 <td>${escapeHtml(supplier.partyName)}</td>
                 <td>Raw Material</td>
                 <td>${escapeHtml(supplier.description || '-')}</td>
@@ -549,7 +548,7 @@ function loadItems() {
     document.getElementById('itemEmptyState').style.display = 'none';
     document.getElementById('purchaseItemCount').textContent = '';
     const tbody = document.getElementById('itemTableBody');
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 2rem;">Loading items...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem;">Loading items...</td></tr>';
 
     const vendor=document.getElementById('hftxtSupplierId').value, lookupVersion=++itemLookupVersion;
     (async () => {
@@ -580,7 +579,7 @@ function loadItems() {
         .catch(error => {
             if(lookupVersion!==itemLookupVersion)return;
             console.error('Error loading items:', error);
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading items. Please try again.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading items. Please try again.</td></tr>';
         });
 }
 
@@ -619,8 +618,8 @@ function displayItems(items) {
             stockBadge = `<span class="stock-badge stock-badge-out">${stock}</span>`;
         }
 
+        row.dataset.itemId = item.itemID;
         row.innerHTML = `
-                <td>${item.itemID}</td>
                 <td><img src="${item.imageUrl || NO_IMAGE_PLACEHOLDER}" class="item-image-thumb" alt="Item"></td>
                 <td>${escapeHtml(item.itemName)}</td>
                 <td>${escapeHtml(item.categoryName)}</td>
@@ -759,7 +758,7 @@ document.addEventListener('keydown', function (e) {
         onCreated:async item=>{
             document.getElementById('itemSearchInput').value='';document.getElementById('itemNameFilter').value='';loadItems();
             await ItemQuickCreate.waitFor(()=>allItems.some(i=>String(i.itemID)===String(item.itemId)));
-            const found=allItems.find(i=>String(i.itemID)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            const found=allItems.find(i=>String(i.itemID)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.dataset.itemId===String(item.itemId));
             if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
         }});
     document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();

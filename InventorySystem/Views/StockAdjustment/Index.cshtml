@@ -346,7 +346,7 @@ async function viewDetails(id) {
 
         // Build details table
         const detailsHtml = details.length === 0 ?
-            '<tr><td colspan="9" style="text-align: center; padding: 2rem; color: #6b7280;">No items found</td></tr>' :
+            '<tr><td colspan="8" style="text-align: center; padding: 2rem; color: #6b7280;">No items found</td></tr>' :
             details.map((item, index) => {
                 const itemId = item.ItemId || item.itemId;
                 const itemName = item.ItemName || item.itemName || 'N/A';
@@ -366,7 +366,6 @@ async function viewDetails(id) {
                 return `
                     <tr>
                         <td>${index + 1}</td>
-                        <td>${itemId}</td>
                         <td><strong>${itemName}</strong></td>
                         <td>${description}</td>
                         <td style="text-align: center; font-weight: 600; color: ${directionColor};">${directionArrow} ${direction}</td>
@@ -408,7 +407,6 @@ async function viewDetails(id) {
                 <thead>
                     <tr>
                         <th>#</th>
-                        <th>Item ID</th>
                         <th>Item Name</th>
                         <th>Description</th>
                         <th style="text-align: center;">Direction</th>

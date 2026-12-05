@@ -1,4 +1,5 @@
-﻿using InventorySystem.Data;
+﻿using InventorySystem.Core.Services;
+using InventorySystem.Data;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventorySystem.Models;
@@ -19,9 +20,10 @@ public static class InvoiceValidation
         var discount = Money(gross * percent / 100);
         return (discount, Money(gross - discount));
     }
-    private static async Task Header(ApplicationDbContext db, string? party, int? branch, int? mode, DateTime? date, IEnumerable<long?> items, bool allowInactive = false, string? requiredPartyType = null)
+    private static async Task Header(ApplicationDbContext db, string? party, int? branch, int? mode, DateTime? date, IEnumerable<long?> items, bool allowInactive = false, string? requiredPartyType = null, bool checkParty = true)
     {
-        if (!int.TryParse(party, out var id) || !await db.Parties.AnyAsync(p => p.PartyId == id)) throw new InvalidOperationException("Select a valid customer or supplier.");
+        var id = 0;
+        if (checkParty && (!int.TryParse(party, out id) || !await db.Parties.AnyAsync(p => p.PartyId == id))) throw new InvalidOperationException("Select a valid customer or supplier.");
         if (requiredPartyType != null && !await db.Parties.AnyAsync(p => p.PartyId == id && p.Status == "active" && (p.PartyType == requiredPartyType || p.PartyType == "both")))
             throw new InvalidOperationException($"Select an active {requiredPartyType} or a party marked as both.");
         if (!date.HasValue || date.Value.Year < 2000 || date.Value.Date > DateTime.Today.AddDays(1)) throw new InvalidOperationException("Invalid invoice date.");
@@ -58,6 +60,16 @@ public static class InvoiceValidation
         m.TotalAmount = m.Items.Sum(i => i.Total);
         (m.GSTAmount, m.NetAmount) = Totals(m.TotalAmount, m.GSTPer, m.FreightExp, m.OtherExp, m.Discount);
     }
+    // Inward invoice: the party was already resolved, and it need not be a customer or hold finished goods.
+    public static async Task ValidateInward(ApplicationDbContext db, SaleInvoiceViewModel m)
+    {
+        TextLimits(m.RefNo, m.Remarks);
+        if (m.ProductionOrderId != null) throw new InvalidOperationException("An Inward invoice cannot be linked to a production order.");
+        await Header(db, m.CustomerID, m.BranchID, m.PaymentMode, m.SaleDate, m.Items.Select(i => i.ItemId), checkParty: false);
+        foreach (var i in m.Items) { await Quantity(db, i.ItemId, i.Quantity); (i.DiscAmt, i.Total) = Line(i.Quantity, i.SalePrice, i.DiscPer); }
+        m.TotalAmount = m.Items.Sum(i => i.Total);
+        (m.GSTAmount, m.NetAmount) = Totals(m.TotalAmount, m.GSTPer, m.FreightExp, m.OtherExp, m.Discount);
+    }
     public static async Task Validate(ApplicationDbContext db, PurchaseInvoiceViewModel m)
     {
         TextLimits(m.BillNo, m.Remarks);
@@ -80,6 +92,7 @@ public static class InvoiceValidation
         await Header(db, m.CustomerID, m.BranchID, m.PaymentMode, m.ReturnDate, m.Items.Select(i => i.ItemId), allowInactive: true);
         var invoice = await db.SaleInvoice.FirstOrDefaultAsync(s => s.SaleId == m.OriginalSaleId && s.CustomerID == m.CustomerID && (s.BranchID ?? 1) == m.BranchID);
         if (invoice == null) throw new InvalidOperationException("Select the original sale for this customer and branch.");
+        if (invoice.IsInward) throw new InvalidOperationException("This is an Inward invoice, so it cannot be returned.");
         foreach (var lines in m.Items.GroupBy(i => i.ItemId))
         {
             var sold = await db.SaleInvoiceBody.Where(b => b.SaleId == invoice.SaleId && b.ItemId == lines.Key).SumAsync(b => b.Quantity ?? 0);

@@ -1,4 +1,5 @@
 ﻿using InventorySystem.Data;
+using InventorySystem.Core.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -281,7 +282,7 @@ namespace InventorySystem.Controllers
                 if (page < 1) page = 1;
                 pageSize = Math.Clamp(pageSize, 1, 500);
 
-                var query = _context.SaleInvoice
+                var query = _context.SaleInvoice.Counted()
                     .Where(s => s.SaleDate >= fromDate && s.SaleDate <= toDate);
 
                 if (!string.IsNullOrEmpty(customerId))

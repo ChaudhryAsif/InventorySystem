@@ -55,7 +55,7 @@ function openItemModal() {
 
     // Show loading state
     const tbody = document.getElementById('itemSearchResults');
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #3b82f6;"><div style="display: inline-block; width: 20px; height: 20px; border: 3px solid #e5e7eb; border-top-color: #3b82f6; border-radius: 50%; animation: spin 0.8s linear infinite;"></div> Loading items...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #3b82f6;"><div style="display: inline-block; width: 20px; height: 20px; border: 3px solid #e5e7eb; border-top-color: #3b82f6; border-radius: 50%; animation: spin 0.8s linear infinite;"></div> Loading items...</td></tr>';
 
     // Load items
     searchItems();
@@ -87,7 +87,7 @@ async function searchItems() {
         const tbody = document.getElementById('itemSearchResults');
 
         if (!items || items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #6b7280;">No items found. Try adjusting your search.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #6b7280;">No items found. Try adjusting your search.</td></tr>';
             return;
         }
 
@@ -96,7 +96,6 @@ async function searchItems() {
                 onclick="selectItem(${item.itemID})"
                 onmouseover="this.style.background='#f0f7ff'" 
                 onmouseout="this.style.background=''">
-                <td style="padding: 0.75rem;">${item.itemID}</td>
                 <td style="padding: 0.75rem;">
                     <strong>${escapeHtml(item.itemName || 'N/A')}</strong><br>
                     <small style="color: #6b7280;">${escapeHtml(item.companyName || '')}</small>
@@ -119,7 +118,7 @@ async function searchItems() {
     } catch (error) {
         console.error('Error searching items:', error);
         const tbody = document.getElementById('itemSearchResults');
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #dc2626;">
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #dc2626;">
             <strong>⚠️ Error loading items</strong><br>
             <small style="color: #6b7280;">${error.message}</small>
         </td></tr>`;
@@ -172,7 +171,7 @@ function renderItemsTable() {
     if (adjustmentItems.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="11" style="text-align: center; padding: 2rem; color: #6b7280;">
+                <td colspan="10" style="text-align: center; padding: 2rem; color: #6b7280;">
                     No items added yet. Click "Add Item" to start.
                 </td>
             </tr>
@@ -184,7 +183,6 @@ function renderItemsTable() {
     tbody.innerHTML = adjustmentItems.map((item, index) => `
         <tr>
             <td>${index + 1}</td>
-            <td>${item.ItemID}</td>
             <td>
                 <strong>${item.ItemName || ''}</strong><br>
                 <small style="color: #6b7280;">${item.CompanyName || ''}</small>
@@ -335,7 +333,7 @@ async function resetForm() {
     if (await confirmDialog('This will clear all data. Continue?')) {
         adjustmentItems = [];
         renderItemsTable();
-        document.getElementById('adjustmentDate').value = new Date().toISOString().split('T')[0];
+        document.getElementById('adjustmentDate').value = localDate();
         document.getElementById('adjustmentType').value = 'Opening Stock';
         document.getElementById('remarks').value = '';
         loadNextAdjustmentNo();

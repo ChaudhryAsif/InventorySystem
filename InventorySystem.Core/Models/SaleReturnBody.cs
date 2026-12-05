@@ -15,7 +15,7 @@ namespace InventorySystem.Core.Models
 
         public long? ItemId { get; set; }
 
-        [StringLength(50)]
+        [StringLength(300)]
         public string? Descr { get; set; }
 
         public decimal? Quantity { get; set; }

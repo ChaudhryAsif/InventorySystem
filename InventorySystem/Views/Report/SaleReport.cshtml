@@ -376,7 +376,6 @@
         const itemsHtml = r.items && r.items.length > 0
             ? r.items.map(item => `
                 <tr>
-                    <td>${item.itemId ?? '–'}</td>
                     <td><strong>${escHtml(item.itemName)}</strong></td>
                     <td class="rpt-amount">${item.qty}</td>
                     <td class="rpt-amount">Rs. ${parseFloat(item.salePrice).toFixed(2)}</td>
@@ -384,7 +383,7 @@
                     <td class="rpt-amount">Rs. ${parseFloat(item.discAmt).toFixed(2)}</td>
                     <td class="rpt-amount"><strong>Rs. ${parseFloat(item.total).toFixed(2)}</strong></td>
                 </tr>`).join('')
-            : '<tr><td colspan="7" style="text-align:center;color:#999;padding:0.75rem;">No items found</td></tr>';
+            : '<tr><td colspan="6" style="text-align:center;color:#999;padding:0.75rem;">No items found</td></tr>';
 
         return `
             <tr class="rpt-master-row"${key ? ` data-g="${key}"` : ''} onclick="toggleDetails(${r.invoiceNo})" title="Click to expand">
@@ -413,7 +412,6 @@
                         <table class="rpt-detail-table">
                             <thead>
                                 <tr>
-                                    <th>Item ID</th>
                                     <th>Item Name</th>
                                     <th>Qty</th>
                                     <th>Sale Price</th>
@@ -495,7 +493,7 @@
         html2pdf().set({
             pagebreak:   PdfPages.options,
             margin:      [10, 8, 10, 8],
-            filename:    `SaleReport_${new Date().toISOString().split('T')[0]}.pdf`,
+            filename:    `SaleReport_${localDate()}.pdf`,
             image:       { type: 'jpeg', quality: 0.98 },
             html2canvas: { scale: 2, useCORS: true, logging: false },
             jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' }

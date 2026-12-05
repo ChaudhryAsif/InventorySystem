@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
 namespace InventorySystem.Tests;
 
-// The customer statement follows the client's sheet: one line per item, goods under Credit, payments under Debit.
+// The party statement follows the client's sheet: one line per item, goods under Credit, payments under Debit.
 public class PartySheetTests
 {
     private static ApplicationDbContext Db()
@@ -57,7 +57,7 @@ public class PartySheetTests
         Assert.Equal(62273.5m, sheet[1].GetProperty("credit").GetDecimal());
         Assert.Equal(63273.5m, sheet[1].GetProperty("balance").GetDecimal());
         Assert.Equal(51980, sheet[2].GetProperty("credit").GetDecimal());
-        Assert.All(sheet.Skip(1).Take(2), r => Assert.Equal(number, r.GetProperty("gatePass").GetString()));
+        Assert.All(sheet.Skip(1).Take(2), r => Assert.Equal(number, r.GetProperty("reference").GetString()));
         Assert.Equal("Paper payment", sheet[3].GetProperty("description").GetString());
         Assert.Equal(49900, sheet[3].GetProperty("debit").GetDecimal());
         var summary = result.GetProperty("summary");
@@ -103,9 +103,26 @@ public class PartySheetTests
         Assert.Null(rows[0].Date);
     }
 
-    [Fact] public async Task SuppliersKeepThePlainLedger()
+    [Fact] public async Task SupplierPurchasesAreItemisedUnderCredit_AndPaymentsAndReturnsUnderDebit()
     {
         using var db = Db();
-        Assert.Equal(JsonValueKind.Null, (await Ledger(db, 902)).GetProperty("sheet").ValueKind);
+        db.PurchaseInvoice.Add(new PurchaseInvoice { PurchaseId = 5, VendorID = "902", BillNo = "B-77", AmountPaid = 1530, PurchaseDate = DateTime.Today });
+        db.PurchaseInvoiceBody.AddRange(new PurchaseInvoiceBody { PurchaseId = 5, Descr = "Reel", Quantity = 10, PurPrice = 100 },
+            new PurchaseInvoiceBody { PurchaseId = 5, Descr = "Ink", Quantity = 5, PurPrice = 100, DiscAmt = 20 });
+        db.PurchaseReturnBody.Add(new PurchaseReturnBody { PurchaseReturnId = 4, Descr = "Ink", Quantity = 1, PurPrice = 100, Total = 100 });
+        db.AccountLedger.AddRange(
+            new AccountLedger { PartyId = 902, EntryDate = DateTime.Today, TransactionType = TransactionTypes.PurchaseInvoice, ReferenceId = 5, Description = "Purchase Invoice #5 | Bill: B-77", Credit = 1530 },
+            new AccountLedger { PartyId = 902, EntryDate = DateTime.Today.AddHours(1), TransactionType = TransactionTypes.DebitNote, ReferenceId = 4, Description = "Purchase Return #4", Debit = 100 },
+            new AccountLedger { PartyId = 902, EntryDate = DateTime.Today.AddHours(2), TransactionType = TransactionTypes.Payment, ReferenceId = 1, Description = "Cash Payment | Invoice #5", Debit = 400 });
+        await db.SaveChangesAsync();
+
+        var result = await Ledger(db, 902);
+        var sheet = result.GetProperty("sheet").EnumerateArray().ToList();
+        Assert.Equal(["Reel", "Ink", "Invoice charges / discount", "Purchase Return #4: Ink", "Cash Payment | Invoice #5"], sheet.Select(r => r.GetProperty("description").GetString()));
+        Assert.Equal([1000m, 480m, 50m, 0m, 0m], sheet.Select(r => r.GetProperty("credit").GetDecimal()));
+        Assert.Equal([0m, 0m, 0m, 100m, 400m], sheet.Select(r => r.GetProperty("debit").GetDecimal()));
+        Assert.All(sheet.Take(3), r => Assert.Equal("B-77", r.GetProperty("reference").GetString()));
+        Assert.Equal(1030, sheet[^1].GetProperty("balance").GetDecimal());
+        Assert.Equal(1030, result.GetProperty("summary").GetProperty("signedBalance").GetDecimal());
     }
 }

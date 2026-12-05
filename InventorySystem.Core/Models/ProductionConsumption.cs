@@ -16,7 +16,7 @@ namespace InventorySystem.Core.Models
         public int ProductionOrderId { get; set; }
         public long ItemId { get; set; }
 
-        [StringLength(150)]
+        [StringLength(300)]
         public string? ItemName { get; set; }
 
         public bool IsEstimated { get; set; }

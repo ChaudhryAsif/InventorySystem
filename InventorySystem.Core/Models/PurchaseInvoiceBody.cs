@@ -14,7 +14,7 @@ namespace InventorySystem.Core.Models
 
         public long? Itemid { get; set; }
 
-        [StringLength(50)]
+        [StringLength(300)]
         public string? Descr { get; set; }
 
         public int? PackageCount { get; set; }

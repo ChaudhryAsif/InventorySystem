@@ -14,8 +14,15 @@ namespace InventorySystem.Core.Models
         public int SaleId { get; set; }
         public int? ProductionOrderId { get; set; }
         public ProductionOrder? ProductionOrder { get; set; }
-        /// <summary>Outward gate pass this invoice was made from; null for normal and production sales.</summary>
+        /// <summary>First gate pass this invoice was made from; null when it was made without one.</summary>
         public int? GatePassId { get; set; }
+
+        /// <summary>Inward invoice: printed for a party, with no stock, accounts or sales figures.</summary>
+        public bool IsInward { get; set; }
+
+        /// <summary>Party name of an Inward invoice, which may be a supplier, an item group or a typed name.</summary>
+        [StringLength(200)]
+        public string? InwardPartyName { get; set; }
 
         public DateTime? SaleDate { get; set; }
 

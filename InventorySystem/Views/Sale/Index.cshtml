@@ -17,11 +17,14 @@
     <div class="card">
         <form id="saleForm">
             <div class="form-group" id="gatePassBox" hidden style="padding:1rem;">
-                <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;">
-                    <p id="gatePassInfo" role="status" style="margin:0;overflow-wrap:anywhere;flex:1 1 300px;"></p>
-                    <button type="button" class="btn btn-danger" id="gatePassUnlink" onclick="unlinkGatePass()">Remove gate pass</button>
-                </div>
+                <p id="gatePassInfo" role="status" style="margin:0;overflow-wrap:anywhere;"></p>
             </div>
+
+            <fieldset class="invoice-type" id="invoiceTypeBox">
+                <legend>Invoice Type</legend>
+                <label><input type="radio" name="invoiceType" value="Outward" checked> Outward</label>
+                <label><input type="radio" name="invoiceType" value="Inward"> Inward</label>
+            </fieldset>
 
             <!-- ── Invoice Header ──────────────────────────────────────────── -->
             <div class="invoice-header-section">
@@ -62,7 +65,7 @@
 
                 <div class="form-section">
                     <div class="form-group">
-                        <label class="form-label">Customer Account</label>
+                        <label class="form-label" id="partyLabel">Customer Account</label>
                         <div class="customer-lookup">
                             <input type="text" class="form-control" id="customerAccount"
                                    disabled placeholder="Search customer...">
@@ -72,7 +75,7 @@
                     </div>
 
                     <div class="form-group">
-                        <label class="form-label">Customer Details</label>
+                        <label class="form-label" id="partyDetailsLabel">Customer Details</label>
                         <textarea class="form-control" id="customerDetails"
                                   placeholder="Customer details..." readonly></textarea>
                     </div>
@@ -92,11 +95,11 @@
                         <thead>
                             <tr>
                                 <th style="width: 50px;">#</th>
-                                <th style="width: 120px;">Item ID</th>
+                                <th style="width:60px"></th>
                                 <th style="width: 230px;">Item Name</th>
                                 <th style="width: 110px;">Avail. Stock</th>
                                 <th style="width: 100px;">Quantity</th>
-                                <th style="width: 130px;">Sale Price</th>
+                                <th style="width: 130px;" id="priceHeader">Sale Price</th>
                                 <th style="width: 90px;">Disc %</th>
                                 <th style="width: 110px;">Disc Amt</th>
                                 <th style="width: 120px;">Total</th>
@@ -183,7 +186,7 @@
     <div class="modal customer-modal" id="customerModal">
         <div class="customer-modal-dialog">
             <div class="customer-modal-header">
-                <h3 class="customer-modal-title">Select Customer</h3>
+                <h3 class="customer-modal-title" id="customerModalTitle">Select Customer</h3>
                 <button class="customer-modal-close"
                         onclick="closeCustomerModal()">&times;</button>
             </div>
@@ -200,7 +203,6 @@
                     <table class="customer-table">
                         <thead>
                             <tr>
-                                <th style="width: 60px;">ID</th>
                                 <th>Party Name</th>
                                 <th>Type</th>
                                 <th>Contact Person</th>
@@ -211,7 +213,7 @@
                         </thead>
                         <tbody id="customerTableBody">
                             <tr>
-                                <td colspan="7" style="text-align: center; padding: 2rem;">
+                                <td colspan="6" style="text-align: center; padding: 2rem;">
                                     Loading customers...
                                 </td>
                             </tr>
@@ -260,10 +262,9 @@
                     <table class="item-table">
                         <thead>
                             <tr>
-                                <th style="width: 70px;">ID</th>
                                 <th>Item Name</th>
                                 <th style="width: 120px;">Qty</th>
-                                <th style="width: 110px;">Sale Price</th>
+                                <th style="width: 110px;" id="popupPriceHeader">Sale Price</th>
                                 <th style="width: 150px;">Source</th>
                                 <th style="width: 50px;"></th>
                             </tr>

@@ -176,8 +176,8 @@
 
 @section Scripts {
     <script>
-        const today = new Date().toISOString().split('T')[0];
-        const foy   = new Date(new Date().getFullYear(), 0, 1).toISOString().split('T')[0];
+        const today = localDate();
+        const foy   = localDate(new Date(new Date().getFullYear(), 0, 1));
         document.getElementById('fromDate').value = foy;
         document.getElementById('toDate').value   = today;
 

@@ -112,9 +112,9 @@
 @section Scripts {
 <script>
 const today  = new Date();
-const fom    = new Date(today.getFullYear(), 0, 1).toISOString().split('T')[0];
+const fom    = localDate(new Date(today.getFullYear(), 0, 1));
 document.getElementById('fromDate').value = fom;
-document.getElementById('toDate').value   = today.toISOString().split('T')[0];
+document.getElementById('toDate').value   = localDate(today);
 
 const fmt = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2 });
 

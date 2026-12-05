@@ -95,8 +95,8 @@
         if (sel.options.length === 2) sel.selectedIndex = 1;
     })();
 
-    const today = new Date().toISOString().split('T')[0];
-    const firstOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
+    const today = localDate();
+    const firstOfMonth = localDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
     document.getElementById('from').value = firstOfMonth;
     document.getElementById('to').value   = today;
 

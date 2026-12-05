@@ -288,7 +288,7 @@ async function init() {
     const pd = document.getElementById('partyId');
     parties.forEach(p => pd.innerHTML += `<option value="${p.value}">${p.text} (${p.partyType})</option>`);
 
-    document.getElementById('voucherDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('voucherDate').value = localDate();
     await loadVoucherNo();
 
     if (VTYPE === 'CV') {

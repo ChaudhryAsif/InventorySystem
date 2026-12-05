@@ -155,7 +155,7 @@
     let isSupplier     = true;
 
     window.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('voucherDate').value = new Date().toISOString().split('T')[0];
+        document.getElementById('voucherDate').value = localDate();
         loadParties();
     });
 
@@ -320,7 +320,7 @@
             await alertDialog(res.success ? '✅ ' + res.message : '❌ ' + res.message);
             if (res.success) {
                 document.getElementById('voucherForm').reset();
-                document.getElementById('voucherDate').value = new Date().toISOString().split('T')[0];
+                document.getElementById('voucherDate').value = localDate();
                 loadBalance(); loadPendingInvoices(); loadVouchers(); loadLedger();
             }
         })

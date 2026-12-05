@@ -126,8 +126,7 @@
                     <td><span class="badge ${r.balanceType === 'Payable' ? 'badge-danger' : 'badge-success'}">${r.isRefund ? escapeHtml(r.balanceDescription) : r.balanceType}</span></td>
                     <td>
                         <a href="/Accounts/${r.balanceType === 'Receivable' ? 'ReceiptVoucher' : 'PaymentVoucher'}?partyId=${encodeURIComponent(r.partyId)}" class="btn btn-primary btn-sm">${r.balanceType === 'Receivable' ? 'Receive Money' : 'Pay Money'}</a>
-                        <a href="/Accounts/PartyLedger" onclick="sessionStorage.setItem('osPartyId','${r.partyId}')"
-                           class="btn btn-primary btn-sm">📒 Ledger</a>
+                        <a href="/Accounts/PartyLedger?partyId=${encodeURIComponent(r.partyId)}" class="btn btn-primary btn-sm">📒 Ledger</a>
                     </td>
                 </tr>`).join('');
         }

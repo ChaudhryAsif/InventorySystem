@@ -70,15 +70,25 @@ namespace InventorySystem.Controllers
             return (partyId, groupId);
         }
 
-        // Every Outward gate pass of that one customer that is not cancelled; a pass can be invoiced any number of times.
+        // The gate passes of one direction that belong to the chosen party.
+        private async Task<IQueryable<GatePass>> PartyPassesAsync(string? customer, bool inward)
+        {
+            if (inward) return InwardParties.Passes(_context, await InwardParties.ResolveAsync(_context, customer));
+            var (partyId, groupId) = await CustomerLinkAsync(customer);
+            return _context.GatePasses.Where(g => g.Direction == "Outward" && (partyId != null && g.PartyId == partyId || groupId != null && g.GroupId == groupId));
+        }
+
+        // Every gate pass of that one party that is not cancelled; a pass can be invoiced any number of times.
         [HttpGet]
-        public async Task<IActionResult> GetGatePasses(string? customer, int? saleId = null)
+        public async Task<IActionResult> GetGatePasses(string? customer, int? saleId = null, string? invoiceType = null)
         {
             if (!CanReadGatePasses()) return Forbid();
             if (string.IsNullOrWhiteSpace(customer)) return BadRequest(new { success = false, message = "Select the customer first." });
-            var (partyId, groupId) = await CustomerLinkAsync(customer);
-            var passes = await _context.GatePasses.Where(g => g.Direction == "Outward" && !g.IsCancelled && g.Lines.Any(l => l.TotalQuantity > 0)
-                    && (partyId != null && g.PartyId == partyId || groupId != null && g.GroupId == groupId))
+            var inward = invoiceType == "Inward";
+            IQueryable<GatePass> mine;
+            try { mine = await PartyPassesAsync(customer, inward); }
+            catch (InvalidOperationException ex) { return BadRequest(new { success = false, message = ex.Message }); }
+            var passes = await mine.Where(g => !g.IsCancelled && g.Lines.Any(l => l.TotalQuantity > 0))
                 .OrderByDescending(g => g.Id).Take(300).Include(g => g.Lines).ToListAsync();
             // Information only: how many other live invoices already used each pass.
             var passIds = passes.Select(g => g.Id).ToList();
@@ -89,11 +99,12 @@ namespace InventorySystem.Controllers
             var invoiced = viaPrimary.Concat(viaLink).Distinct().GroupBy(x => x.Pass).ToDictionary(x => x.Key, x => x.Count());
             var itemIds = passes.SelectMany(g => g.Lines).Where(l => l.ItemId != null).Select(l => l.ItemId!.Value).Distinct().ToList();
             var items = await _context.Items.Where(i => itemIds.Contains(i.ItemID)).Select(i => new { i.ItemID, i.ItemName, i.StockUnit, SalePrice = i.SalePrice ?? 0 }).ToDictionaryAsync(i => i.ItemID);
+            var bought = inward ? await InwardParties.PurchasePricesAsync(_context, itemIds) : [];
             var result = passes.Select(g =>
             {
                 return new
                 {
-                    id = g.Id, passNumber = g.PassNumber, passDate = g.PassDate.ToString("yyyy-MM-dd"), partyName = g.PartyName, branchId = g.BranchId, remarks = g.Remarks,
+                    id = g.Id, direction = g.Direction, passNumber = g.PassNumber, passDate = g.PassDate.ToString("yyyy-MM-dd"), partyName = g.PartyName, branchId = g.BranchId, remarks = g.Remarks,
                     invoiceCount = invoiced.TryGetValue(g.Id, out var n) ? n : 0,
                     lines = g.Lines.OrderBy(l => l.SerialNo).Select(l =>
                     {
@@ -101,7 +112,8 @@ namespace InventorySystem.Controllers
                         return new
                         {
                             itemId = l.ItemId, description = l.Description, itemName = item?.ItemName, quantity = l.TotalQuantity, unit = item?.StockUnit ?? l.Unit,
-                            price = l.UnitPrice is > 0 ? l.UnitPrice.Value : item?.SalePrice ?? 0,
+                            // The pass's own price; without one, Outward takes the sale price and Inward the last purchase price.
+                            price = l.UnitPrice is > 0 ? l.UnitPrice.Value : inward ? (item != null && bought.TryGetValue(item.ItemID, out var cost) ? cost : 0) : item?.SalePrice ?? 0,
                             availStock = l.ItemId.HasValue ? _context.Stock.Where(s => s.ItemId == l.ItemId && s.BranchId == g.BranchId).Sum(s => (decimal?)s.Quantity) ?? 0 : 0
                         };
                     }).ToList()
@@ -118,21 +130,25 @@ namespace InventorySystem.Controllers
             model.GatePassIds = ids; model.GatePassId = ids.Count > 0 ? ids[0] : null;
             if (ids.Count == 0) return null;
             if (model.ProductionOrderId != null) return "An invoice can come from a production order or a gate pass, not both.";
+            var direction = model.IsInward ? "Inward" : "Outward";
             // Re-saving an invoice that already has a pass needs no gate pass permission; linking a new pass does.
             var had = model.SaleId == null ? new List<int>() : await _context.SaleInvoiceGatePasses.Where(l => l.SaleId == model.SaleId).Select(l => l.GatePassId).ToListAsync();
             if (model.SaleId != null) had.AddRange(await _context.SaleInvoice.IgnoreQueryFilters().Where(s => s.SaleId == model.SaleId && s.GatePassId != null).Select(s => s.GatePassId!.Value).ToListAsync());
-            var (partyId, groupId) = await CustomerLinkAsync(model.CustomerID);
+            IQueryable<GatePass> mine;
+            try { mine = await PartyPassesAsync(model.CustomerID, model.IsInward); }
+            catch (InvalidOperationException ex) { return ex.Message; }
             foreach (var id in ids)
             {
                 var unchanged = had.Contains(id);
                 if (!unchanged && !CanReadGatePasses()) return "You do not have permission to use gate passes.";
-                var pass = await _context.GatePasses.Where(g => g.Id == id).Select(g => new { g.Direction, g.IsCancelled, g.PartyId, g.GroupId }).FirstOrDefaultAsync();
+                var pass = await _context.GatePasses.Where(g => g.Id == id).Select(g => new { g.Direction, g.IsCancelled }).FirstOrDefaultAsync();
                 if (pass == null) return "Gate pass not found.";
-                // Only this customer's passes can be used; the items of the invoice are checked against the same customer.
-                if (!unchanged && !(partyId != null && pass.PartyId == partyId || groupId != null && pass.GroupId == groupId)) return "This gate pass belongs to a different customer.";
+                if (pass.Direction != direction) return $"Choose an {direction} gate pass for an {direction} invoice.";
+                if (unchanged) continue;
+                // Only this party's passes can be used.
+                if (!await mine.AnyAsync(g => g.Id == id)) return "This gate pass belongs to a different customer.";
                 // An invoice already made from a pass can still be edited if the pass was cancelled later.
-                if (!unchanged && pass.Direction != "Outward") return "Only an Outward gate pass can be invoiced.";
-                if (!unchanged && pass.IsCancelled) return "This gate pass is cancelled.";
+                if (pass.IsCancelled) return "This gate pass is cancelled.";
             }
             return null;
         }
@@ -152,24 +168,45 @@ namespace InventorySystem.Controllers
             var parties=await _context.Parties.Where(p=>p.Status=="active"&&(p.PartyType=="customer"||p.PartyType=="both")).ToListAsync();
             return Json(new{success=true,customers=groups.Select(g=>new{partyId="group:"+g.CategoryId,groupId=g.CategoryId,partyName=g.CategoryName,partyType="customer",phone=g.ContactNumber,address=g.Address,contactPerson="",email="",openingBalance=parties.Where(p=>p.PartyCode=="FG-GROUP:"+g.CategoryId).Select(p=>p.OpeningBalance??0).FirstOrDefault()})});
         }
+        // Everyone an Inward invoice can be made for.
+        [HttpGet]
+        public async Task<IActionResult> GetInwardParties()
+        {
+            var list = await InwardParties.ListAsync(_context);
+            return Json(new { success = true, customers = list.Select(p => new { partyId = p.Key, partyName = p.Name, partyType = p.Type, phone = p.Phone, address = p.Address }) });
+        }
         [HttpGet]
         public async Task<IActionResult> GetCustomerGroup(string? customer)
         {
             try{return Json(new{success=true,groupId=await SaleGroupSelection.GroupIdAsync(_context,customer)});}catch(InvalidOperationException ex){return BadRequest(new{success=false,message=ex.Message});}
         }
         [HttpGet]
-        public async Task<IActionResult> GetItemOptions(string? customer,int branchId=1,int page=1,int pageSize=200,string? search=null,long? itemId=null)
+        public async Task<IActionResult> GetItemOptions(string? customer,int branchId=1,int page=1,int pageSize=200,string? search=null,long? itemId=null,string? invoiceType=null)
         {
-            if(string.IsNullOrWhiteSpace(customer))return BadRequest(new{success=false,message="Select a Finished Goods customer group first."});
-            int? group;try{group=await SaleGroupSelection.GroupIdAsync(_context,customer);}catch(InvalidOperationException ex){return BadRequest(new{success=false,message=ex.Message});}
-            if(!group.HasValue&&(!int.TryParse(customer,out var partyId)||!await _context.Parties.AnyAsync(p=>p.PartyId==partyId&&p.Status=="active"&&(p.PartyType=="customer"||p.PartyType=="both"))))return BadRequest(new{success=false,message="Select a valid customer."});
+            var inward=invoiceType=="Inward";
+            if(string.IsNullOrWhiteSpace(customer))return BadRequest(new{success=false,message=inward?"Select the party first.":"Select a Finished Goods customer group first."});
+            IQueryable<Items> q;
+            try
+            {
+                if(inward)q=InwardParties.Items(_context,await InwardParties.ResolveAsync(_context,customer));
+                else
+                {
+                    var group=await SaleGroupSelection.GroupIdAsync(_context,customer);
+                    if(!group.HasValue&&(!int.TryParse(customer,out var partyId)||!await _context.Parties.AnyAsync(p=>p.PartyId==partyId&&p.Status=="active"&&(p.PartyType=="customer"||p.PartyType=="both"))))return BadRequest(new{success=false,message="Select a valid customer."});
+                    q=_context.Items.Where(i=>i.IsActive==true&&i.ItemType=="FinishedGoods"&&i.Category.GroupType=="FinishedGoods"&&i.Category.IsActive==true);
+                    if(group.HasValue)q=q.Where(i=>i.CategoryID==group);
+                }
+            }
+            catch(InvalidOperationException ex){return BadRequest(new{success=false,message=ex.Message});}
             if(_context.RestrictBranches&&!_context.AllowedBranchIds.Contains(branchId))return Forbid();
-            var q=_context.Items.Where(i=>i.IsActive==true&&i.ItemType=="FinishedGoods"&&i.Category.GroupType=="FinishedGoods"&&i.Category.IsActive==true);
-            if(group.HasValue)q=q.Where(i=>i.CategoryID==group);if(itemId.HasValue)q=q.Where(i=>i.ItemID==itemId);
+            if(itemId.HasValue)q=q.Where(i=>i.ItemID==itemId);
             if(!string.IsNullOrWhiteSpace(search))q=q.Where(i=>(i.ItemName??"").Contains(search)||i.Barcode==search);
             page=Math.Clamp(page,1,1000000);pageSize=Math.Clamp(pageSize,1,200);var totalCount=await q.CountAsync();
             var items=await q.OrderBy(i=>i.ItemName).ThenBy(i=>i.ItemID).Skip((page-1)*pageSize).Take(pageSize).Select(i=>new{itemID=i.ItemID,itemName=i.ItemName,categoryID=i.CategoryID,categoryName=i.Category.CategoryName,itemType=i.ItemType,stockUnit=i.StockUnit,barcode=i.Barcode,imageUrl=i.ImagePath,salePrice=i.SalePrice??0,currentStock=_context.Stock.Where(st=>st.ItemId==i.ItemID&&st.BranchId==branchId).Select(st=>(decimal?)st.Quantity).FirstOrDefault()??0}).ToListAsync();
-            return Json(new{success=true,items,totalCount,page,pageSize});
+            if(!inward)return Json(new{success=true,items,totalCount,page,pageSize});
+            // An Inward invoice starts from the last purchase price.
+            var bought=await InwardParties.PurchasePricesAsync(_context,items.Select(i=>i.itemID).ToList());
+            return Json(new{success=true,items=items.Select(i=>new{i.itemID,i.itemName,i.categoryID,i.categoryName,i.itemType,i.stockUnit,i.barcode,i.imageUrl,salePrice=bought.TryGetValue(i.itemID,out var cost)?cost:0,i.currentStock}),totalCount,page,pageSize});
         }
 
         [HttpPost]
@@ -184,9 +221,7 @@ namespace InventorySystem.Controllers
             if (passError != null) return BadRequest(new { success = false, message = passError });
             using var transaction = _context.Database.BeginAtomicTransaction();
             var branchId   = model.BranchID ?? 1;
-            try { await SaleGroupSelection.ValidateItemsAsync(_context,model);
-                if(model.CustomerID?.StartsWith("group:",StringComparison.Ordinal)==true)model.CustomerID=await FinishedGoodsCustomers.ResolveAsync(_context,model.CustomerID);
-                await InvoiceValidation.Validate(_context, model); }
+            try { await ValidateInvoiceAsync(model); }
             catch (InvalidOperationException ex) { return BadRequest(new { success = false, message = ex.Message }); }
 
             var validItems = model.Items.Where(i => i.ItemId != null && i.Quantity > 0).ToList();
@@ -207,6 +242,8 @@ namespace InventorySystem.Controllers
                     PaymentMode = model.PaymentMode,
                     ProductionOrderId = model.ProductionOrderId,
                     GatePassId  = model.GatePassId,
+                    IsInward    = model.IsInward,
+                    InwardPartyName = model.InwardPartyName,
                     RefNo       = model.RefNo,
                     GSTPer      = model.GSTPer,
                     GSTAmount   = model.GSTAmount,
@@ -224,6 +261,7 @@ namespace InventorySystem.Controllers
                 await ApplyInvoiceLinesAndStockAsync(invoice, validItems, branchId, true);
                 await SaveGatePassLinksAsync(invoice.SaleId, model.GatePassIds);
                 // No ledger or voucher is posted here: the Outward gate pass books the sale to the customer.
+
 
                 transaction.Commit();
                 return Ok(new { success = true, message = "Sale invoice saved successfully", id = invoice.SaleId });
@@ -244,11 +282,13 @@ namespace InventorySystem.Controllers
             if (model.Items == null || !model.Items.Any())
                 return BadRequest("Invalid sale data.");
 
+            if (await _context.SaleInvoice.AnyAsync(s => s.SaleId == model.SaleId && s.IsInward != model.IsInward))
+                return BadRequest(new { success = false, message = "The invoice type cannot be changed. Cancel this invoice and make a new one." });
             var passError = await GatePassErrorAsync(model);
             if (passError != null) return BadRequest(new { success = false, message = passError });
             using var transaction = _context.Database.BeginAtomicTransaction();
             var branchId   = model.BranchID ?? 1;
-            try { await InvoiceValidation.Validate(_context, model); }
+            try { await ValidateInvoiceAsync(model); }
             catch (InvalidOperationException ex) { return BadRequest(new { success = false, message = ex.Message }); }
 
             var validItems = model.Items.Where(i => i.ItemId != null && i.Quantity > 0).ToList();
@@ -283,6 +323,7 @@ namespace InventorySystem.Controllers
                 invoice.PaymentMode = model.PaymentMode;
                 invoice.ProductionOrderId = model.ProductionOrderId;
                 invoice.GatePassId  = model.GatePassId;
+                invoice.InwardPartyName = model.InwardPartyName;
                 invoice.RefNo       = model.RefNo;
                 invoice.GSTPer      = model.GSTPer;
                 invoice.GSTAmount   = model.GSTAmount;
@@ -305,6 +346,25 @@ namespace InventorySystem.Controllers
                 transaction.Rollback();
                 return StatusCode(500, new { success = false, message = "Error updating sale invoice: " + ex.Message });
             }
+        }
+
+        // Checks the invoice by its type and turns the chosen party into what gets stored.
+        private async Task ValidateInvoiceAsync(SaleInvoiceViewModel model)
+        {
+            if (model.IsInward)
+            {
+                var party = await InwardParties.ResolveAsync(_context, model.CustomerID);
+                model.CustomerID = party.CustomerId; model.InwardPartyName = party.Name;
+                await InvoiceValidation.ValidateInward(_context, model);
+                return;
+            }
+            model.InwardPartyName = null;
+            if (model.CustomerID?.StartsWith("group:", StringComparison.Ordinal) == true)
+            {
+                await SaleGroupSelection.ValidateItemsAsync(_context, model);
+                model.CustomerID = await FinishedGoodsCustomers.ResolveAsync(_context, model.CustomerID);
+            }
+            await InvoiceValidation.Validate(_context, model);
         }
 
         // ── DELETE an invoice (with stock + ledger reversal) ──────────────────
@@ -360,14 +420,15 @@ namespace InventorySystem.Controllers
             {
                 var term = search.Trim();
                 var parties = _context.Parties.Where(p => p.PartyName.Contains(term)).Select(p => p.PartyId.ToString());
-                query = query.Where(s => parties.Contains(s.CustomerID) || (s.RefNo != null && s.RefNo.Contains(term)) || (s.Remarks != null && s.Remarks.Contains(term)) || s.SaleId.ToString().Contains(term)
+                query = query.Where(s => parties.Contains(s.CustomerID) || (s.InwardPartyName != null && s.InwardPartyName.Contains(term)) || (s.RefNo != null && s.RefNo.Contains(term)) || (s.Remarks != null && s.Remarks.Contains(term)) || s.SaleId.ToString().Contains(term)
                     || _context.SaleInvoiceBody.Any(b => b.SaleId == s.SaleId && b.Descr != null && b.Descr.Contains(term)));
             }
 
 
             if (orderId.HasValue) query = query.Where(s => s.ProductionOrderId == orderId.Value);
             if (gatePassId.HasValue) query = query.Where(s => s.GatePassId == gatePassId.Value || _context.SaleInvoiceGatePasses.Any(l => l.SaleId == s.SaleId && l.GatePassId == gatePassId.Value));
-            if (!string.IsNullOrWhiteSpace(customerId)) query = query.Where(s => s.CustomerID == customerId);
+            if (customerId?.StartsWith("name:", StringComparison.Ordinal) == true) { var typed = customerId[5..]; query = query.Where(s => s.CustomerID == null && s.InwardPartyName == typed); }
+            else if (!string.IsNullOrWhiteSpace(customerId)) { var same = InwardParties.SameParty(_context, customerId); query = query.Where(s => s.CustomerID != null && same.Contains(s.CustomerID)); }
             if (paymentMode.HasValue) query = paymentMode.Value is 1 or 2 or 3
                 ? query.Where(s => s.PaymentMode == paymentMode.Value)
                 : query.Where(s => s.PaymentMode != 1 && s.PaymentMode != 2 && s.PaymentMode != 3);
@@ -378,7 +439,8 @@ namespace InventorySystem.Controllers
             if (to.HasValue)   query = query.Where(s => s.SaleDate < to.Value.Date.AddDays(1));
 
             var totalCount = query.Count();
-            var totalNet = query.Where(s => !s.IsCancelled).Sum(s => (decimal?)(s.NetAmount ?? 0)) ?? 0m;
+            var inwardPasses = InwardSales.InwardPassIds(_context);
+            var totalNet = query.Where(s => !s.IsCancelled).Counted().Sum(s => (decimal?)(s.NetAmount ?? 0)) ?? 0m;
             var sales = query
                 .OrderByDescending(s => s.SaleId)
                 .Select(s => new
@@ -386,10 +448,11 @@ namespace InventorySystem.Controllers
                     s.SaleId,
                     s.ProductionOrderId,
                     s.GatePassId,
-                s.IsCancelled,
+                    s.IsCancelled,
+                    s.IsInward,
                     SaleDate = s.SaleDate,
                     s.CustomerID,
-                    CustomerName = _context.Parties
+                    CustomerName = s.InwardPartyName ?? _context.Parties
                         .Where(p => p.PartyId.ToString() == s.CustomerID)
                         .Select(p => p.PartyName)
                         .FirstOrDefault(),
@@ -402,13 +465,14 @@ namespace InventorySystem.Controllers
 
             var saleIds = sales.Select(s => s.SaleId).ToList();
             var passLinks = _context.SaleInvoiceGatePasses.Where(l => saleIds.Contains(l.SaleId)).OrderBy(l => l.Id).Select(l => new { l.SaleId, l.GatePassId }).ToList()
-                .GroupBy(l => l.SaleId).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(l => "OGP-" + l.GatePassId.ToString("D6"))));
+                .GroupBy(l => l.SaleId).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(l => InwardSales.PassNumber(l.GatePassId, inwardPasses))));
             var result = sales.Select(s => new
             {
                 s.SaleId,
                 s.ProductionOrderId,
                 s.GatePassId,
-                GatePassNumber = passLinks.TryGetValue(s.SaleId, out var numbers) ? numbers : s.GatePassId.HasValue ? "OGP-" + s.GatePassId.Value.ToString("D6") : null,
+                GatePassNumber = passLinks.TryGetValue(s.SaleId, out var numbers) ? numbers : s.GatePassId.HasValue ? InwardSales.PassNumber(s.GatePassId.Value, inwardPasses) : null,
+                s.IsInward,
                 s.IsCancelled,
                 SaleDate = s.SaleDate.HasValue ? s.SaleDate.Value.ToString("yyyy-MM-dd") : "",
                 CustomerName = s.CustomerName ?? $"#{s.CustomerID}",
@@ -431,6 +495,11 @@ namespace InventorySystem.Controllers
             var customerIds = sales.Where(s => s.CustomerID != null).Select(s => s.CustomerID!).Distinct().ToList();
             var customers = _context.Parties.Where(p => customerIds.Contains(p.PartyId.ToString())).OrderBy(p => p.PartyName)
                 .Select(p => new { id = p.PartyId.ToString(), name = p.PartyName }).ToList();
+            // Inward invoices for an item group or a typed name have no party account.
+            customers.AddRange(sales.Where(s => s.IsInward && s.InwardPartyName != null).Select(s => new { s.CustomerID, s.InwardPartyName }).Distinct().ToList()
+                .Where(s => s.CustomerID == null || !customers.Any(c => c.id == s.CustomerID))
+                .Select(s => new { id = s.CustomerID ?? "name:" + s.InwardPartyName, name = s.InwardPartyName! }).DistinctBy(c => c.id));
+            customers = customers.DistinctBy(c => InwardParties.KeyOf(_context, c.id)).ToList();
             var itemIds = _context.SaleInvoiceBody.Where(b => b.ItemId != null && sales.Any(s => s.SaleId == b.SaleId)).Select(b => b.ItemId!.Value).Distinct().ToList();
             var items = _context.Items.Where(i => itemIds.Contains(i.ItemID)).OrderBy(i => i.ItemName).Select(i => new { id = i.ItemID, name = i.ItemName }).ToList();
             return Json(new { success = true, customers, items });
@@ -445,8 +514,8 @@ namespace InventorySystem.Controllers
                 : _context.SaleInvoice.AsQueryable();
             var ids = sales.Where(s => s.GatePassId != null).Select(s => s.GatePassId!.Value)
                 .Concat(_context.SaleInvoiceGatePasses.Where(l => sales.Any(s => s.SaleId == l.SaleId)).Select(l => l.GatePassId)).Distinct().ToList();
-            var passes = _context.GatePasses.Where(g => ids.Contains(g.Id)).OrderByDescending(g => g.Id).Select(g => new { id = g.Id, partyName = g.PartyName }).ToList()
-                .Select(g => new { g.id, number = "OGP-" + g.id.ToString("D6"), g.partyName });
+            var passes = _context.GatePasses.Where(g => ids.Contains(g.Id)).OrderByDescending(g => g.Id).Select(g => new { id = g.Id, partyName = g.PartyName, g.Direction }).ToList()
+                .Select(g => new { g.id, number = (g.Direction == "Inward" ? "IGP-" : "OGP-") + g.id.ToString("D6"), g.partyName });
             return Json(new { success = true, passes });
         }
 
@@ -477,7 +546,7 @@ namespace InventorySystem.Controllers
             var invoice = _context.SaleInvoice.FirstOrDefault(s => s.SaleId == id);
             if (invoice == null) return NotFound();
 
-            var customerName = _context.Parties
+            var customerName = invoice.InwardPartyName ?? _context.Parties
                 .Where(p => p.PartyId.ToString() == invoice.CustomerID)
                 .Select(p => p.PartyName)
                 .FirstOrDefault();
@@ -500,24 +569,26 @@ namespace InventorySystem.Controllers
                     AvailStock = (_context.Stock
                         .Where(s => s.ItemId == b.ItemId && s.BranchId == branchId)
                         .Select(s => (decimal?)s.Quantity)
-                        .FirstOrDefault() ?? 0) + (b.Quantity ?? 0)
+                        .FirstOrDefault() ?? 0) + (invoice.IsInward ? 0 : b.Quantity ?? 0)
                 })
                 .ToList();
 
             // Every pass on the invoice; an older invoice with only the single GatePassId still shows it.
             var passIdsOnInvoice = _context.SaleInvoiceGatePasses.Where(l => l.SaleId == invoice.SaleId).OrderBy(l => l.Id).Select(l => l.GatePassId).ToList();
             if (passIdsOnInvoice.Count == 0 && invoice.GatePassId.HasValue) passIdsOnInvoice.Add(invoice.GatePassId.Value);
-            var passesOnInvoice = passIdsOnInvoice.Select(id => new { id, number = "OGP-" + id.ToString("D6") }).ToList();
+            var inwardPasses = InwardSales.InwardPassIds(_context);
+            var passesOnInvoice = passIdsOnInvoice.Select(id => new { id, number = InwardSales.PassNumber(id, inwardPasses) }).ToList();
             return Json(new
             {
                 invoice.SaleId,
                 invoice.ProductionOrderId,
                 invoice.GatePassId,
-                GatePassNumber = invoice.GatePassId.HasValue ? "OGP-" + invoice.GatePassId.Value.ToString("D6") : null,
+                GatePassNumber = invoice.GatePassId.HasValue ? InwardSales.PassNumber(invoice.GatePassId.Value, inwardPasses) : null,
+                invoice.IsInward,
                 GatePasses = passesOnInvoice,
                 SaleDate = invoice.SaleDate.HasValue ? invoice.SaleDate.Value.ToString("yyyy-MM-dd") : "",
-                invoice.CustomerID,
-                CustomerGroupId=CustomerGroupId(invoice.CustomerID),
+                CustomerID = !invoice.IsInward ? invoice.CustomerID : invoice.CustomerID == null ? "name:" + invoice.InwardPartyName : InwardParties.KeyOf(_context, invoice.CustomerID),
+                CustomerGroupId=invoice.IsInward?null:CustomerGroupId(invoice.CustomerID),
                 CustomerName = customerName ?? $"#{invoice.CustomerID}",
                 invoice.BranchID,
                 invoice.PaymentMode,
@@ -549,11 +620,13 @@ namespace InventorySystem.Controllers
                 .FirstOrDefault(s => s.SaleId == id);
             if (invoice == null) return NotFound();
 
-            ViewBag.CustomerName = _context.Parties
+            ViewBag.CustomerName = invoice.InwardPartyName ?? _context.Parties
                 .Where(p => p.PartyId.ToString() == invoice.CustomerID)
                 .Select(p => p.PartyName)
                 .FirstOrDefault() ?? $"#{invoice.CustomerID}";
-            ViewBag.PartyContact = string.Join(" · ", _context.Parties.Where(p => p.PartyId.ToString() == invoice.CustomerID).Select(p => new[] { p.Phone, p.Address }).FirstOrDefault()?.Where(x => !string.IsNullOrWhiteSpace(x)) ?? Enumerable.Empty<string?>());
+            var contact = invoice.IsInward ? InwardParties.Contact(_context, invoice.CustomerID, invoice.InwardPartyName)
+                : _context.Parties.Where(p => p.PartyId.ToString() == invoice.CustomerID).Select(p => new[] { p.Phone, p.Address }).FirstOrDefault();
+            ViewBag.PartyContact = string.Join(" · ", contact?.Where(x => !string.IsNullOrWhiteSpace(x)) ?? Enumerable.Empty<string?>());
             ViewBag.PaymentMode = GetPaymentModeLabel(invoice.PaymentMode);
             var itemIds=invoice.SaleInvoiceBodies.Select(b=>b.ItemId).ToArray();ViewBag.ItemUnits=_context.Items.Where(i=>itemIds.Contains(i.ItemID)).ToDictionary(i=>i.ItemID,i=>i.StockUnit);
 
@@ -596,7 +669,7 @@ namespace InventorySystem.Controllers
                     Total     = item.Total
                 });
 
-                await _stock.AdjustAsync(item.ItemId!.Value, branchId, -item.Quantity, allowNegativeStock);
+                if (!invoice.IsInward) await _stock.AdjustAsync(item.ItemId!.Value, branchId, -item.Quantity, allowNegativeStock);
             }
             _context.SaveChanges();
         }
@@ -668,8 +741,8 @@ namespace InventorySystem.Controllers
         {
             var branchId = invoice.BranchID ?? 1;
 
-            // Restore stock
-            foreach (var body in bodies)
+            // Restore stock (an Inward invoice never took any)
+            foreach (var body in invoice.IsInward ? [] : bodies)
             {
                 if (body.ItemId == null) continue;
                 // Putting stock back must work even when stock is already below zero (short sales are allowed).

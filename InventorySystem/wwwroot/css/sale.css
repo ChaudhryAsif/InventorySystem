@@ -590,9 +590,14 @@ textarea.form-control {
     flex: 1;
 }
 
+.item-search-filters > * {
+    width: 100%;
+    min-width: 0;
+}
+
 .item-search-filters {
     display: grid;
-    grid-template-columns: 2fr 1fr 1fr;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr);
     gap: 1rem;
     margin-bottom: 1.5rem;
 }
@@ -741,3 +746,10 @@ textarea.form-control {
 /* Quantity box and remove button in the item popup table */
 .picked-qty { width: 90px; padding: .2rem .3rem; }
 .picked-remove { border: 0; background: #dc2626; color: #fff; border-radius: 4px; cursor: pointer; padding: .1rem .4rem; }
+
+/* Outward / Inward choice at the top of the sale invoice */
+.invoice-type { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 1rem 0 1.25rem; padding: .75rem 1rem; border: 2px solid #dee2e6; border-radius: 8px; }
+.invoice-type legend { float: none; width: auto; padding: 0 .4rem; margin: 0; font-size: .9rem; font-weight: 600; color: #2d5f7f; }
+.invoice-type label { display: flex; gap: .4rem; align-items: center; margin: 0; padding: .45rem 1.1rem; border: 2px solid #dee2e6; border-radius: 6px; cursor: pointer; font-weight: 600; }
+.invoice-type label:has(input:checked) { border-color: #2d5f7f; background: #e3f2fd; }
+.invoice-type label:has(input:disabled) { cursor: default; opacity: .75; }

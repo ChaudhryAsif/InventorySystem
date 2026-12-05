@@ -118,7 +118,6 @@
             Object.entries(grouped).forEach(([categoryName, items]) => {
                 const itemRows = items.map(item => `
                     <tr>
-                        <td>${item.itemID}</td>
                         <td>${escapeHtml(item.itemName || "")}</td>
                         <td>${escapeHtml(item.size || "-")}</td>
                         <td>${item.salePrice?.toFixed(2)}</td>
@@ -135,7 +134,6 @@
                             <table class="nested-table">
                                 <thead>
                                     <tr>
-                                        <th>Item ID</th>
                                         <th>Item Name</th>
                                         <th>Size</th>
                                         <th>Sale Price</th>

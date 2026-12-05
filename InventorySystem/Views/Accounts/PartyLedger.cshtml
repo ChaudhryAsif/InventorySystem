@@ -3,9 +3,16 @@
     ViewData["Title"] = "Party Statement";
 }
 <link href="~/css/accounts.css" rel="stylesheet" asp-append-version="true" />
+<style>
+    /* Page numbers belong to this report only. */
+    @@media print {
+        @@page { size: A4 landscape; margin: 12mm 10mm 15mm; @@bottom-right { content: "Page " counter(page) " of " counter(pages); font-family: Arial, sans-serif; font-size: 8pt; color: #64748b; } }
+    }
+</style>
 
 <div class="ac-page" id="ledgerPage">
-    <div class="pdf-brand"><partial name="_CompanyPrintHeader" /></div>
+    @* The statement draws its own company header; this marker keeps the layout's print header off the page. *@
+    <div class="pdf-brand" style="margin:0"></div>
 
     <div class="ac-page-header">
         <div>
@@ -23,9 +30,16 @@
     <!-- Filters -->
     <div class="ac-filter-bar" id="filterBar">
         <div class="ac-filter-group">
+            <label class="ac-label">Type</label>
+            <select class="ac-select" id="ledgerType" onchange="changeType()">
+                <option value="customer">Customer</option>
+                <option value="supplier">Supplier</option>
+            </select>
+        </div>
+        <div class="ac-filter-group">
             <label class="ac-label">Party</label>
             <select class="ac-select" id="ledgerParty" onchange="applyLedger()">
-                <option value="">— Select Party —</option>
+                <option value="">— Select Customer —</option>
             </select>
         </div>
         <div class="ac-filter-group">
@@ -42,41 +56,26 @@
         </div>
     </div>
 
-    <div id="printHeader" class="ac-print-header">
-        <h2><span id="printPartyName"></span></h2>
-        <p>Generated: <span id="printDate"></span></p><hr>
-    </div>
-
-    <!-- Summary Cards -->
-    <div class="ac-balance-grid" id="ledgerSummary" style="display:none;">
-        <div class="ac-balance-card ac-card-orange">
-            <div class="ac-card-icon">📤</div>
-            <div class="ac-card-value" id="sumDebit">Rs. 0.00</div>
-            <div class="ac-card-label" id="sumDebitLabel">Total Debit</div>
+    <!-- Statement: goods under Credit, payments under Debit, as in the client's own sheet -->
+    <div id="sheetSection" class="st-sheet" style="display:none;">
+        <div class="st-head">
+            <partial name="_CompanyPrintHeader" />
+            <div class="st-title">
+                <p>Period: <span id="stPeriod"></span></p>
+                <p>Printed: <span id="printDate"></span></p>
+            </div>
         </div>
-        <div class="ac-balance-card ac-card-green">
-            <div class="ac-card-icon">📥</div>
-            <div class="ac-card-value" id="sumCredit">Rs. 0.00</div>
-            <div class="ac-card-label" id="sumCreditLabel">Total Credit</div>
+        <div class="st-party">
+            <span class="st-label" id="sheetNameLabel">Customer</span>
+            <strong class="st-name" id="sheetName"></strong>
+            <span class="st-contact" id="sheetContact"></span>
         </div>
-        <div class="ac-balance-card" id="sumCard">
-            <div class="ac-card-icon">⚖️</div>
-            <div class="ac-card-value" id="sumBalance">Rs. 0.00</div>
-            <div class="ac-card-label" id="sumBalanceLabel">Balance</div>
+        <div class="st-summary">
+            <div><span class="st-label">Opening balance (in totals)</span><strong id="sheetOpening"></strong></div>
+            <div><span class="st-label">Total debit</span><strong id="sheetDebit"></strong></div>
+            <div><span class="st-label">Total credit</span><strong id="sheetCredit"></strong></div>
+            <div class="st-balance"><span class="st-label" id="sheetStatus">Balance</span><strong id="sheetBalance"></strong></div>
         </div>
-    </div>
-
-    <!-- Customer statement, laid out like the client's own sheet: payments under Debit, goods under Credit -->
-    <div id="sheetSection" style="display:none;">
-        <table class="ac-sheet-head pdf-unit">
-            <tbody>
-                <tr><th>Customer name</th><td id="sheetName"></td></tr>
-                <tr><th>Total debit</th><td class="ac-num" id="sheetDebit"></td></tr>
-                <tr><th>Total credit</th><td class="ac-num" id="sheetCredit"></td></tr>
-                <tr><th>Running balance</th><td class="ac-num" id="sheetBalance"></td></tr>
-                <tr><th>Status</th><td id="sheetStatus"></td></tr>
-            </tbody>
-        </table>
         <div class="ac-table-card">
             <div class="ac-table-wrap">
                 <table class="ac-table ac-sheet">
@@ -84,12 +83,12 @@
                         <tr>
                             <th>Date</th>
                             <th>Description</th>
-                            <th class="ac-num">Ctn Qty</th>
+                            <th class="ac-num" id="sheetQtyHead">Ctn Qty</th>
                             <th class="ac-num">Rate</th>
                             <th class="ac-num">Debit</th>
                             <th class="ac-num">Credit</th>
                             <th class="ac-num">Balance</th>
-                            <th>Gate Pass</th>
+                            <th id="sheetRefHead">Gate Pass</th>
                             <th>Due Date</th>
                         </tr>
                     </thead>
@@ -99,52 +98,53 @@
         </div>
     </div>
 
-    <!-- Ledger Table (suppliers) -->
-    <div class="ac-table-card" id="ledgerTableSection" style="display:none;">
-        <div class="ac-table-wrap">
-            <table class="ac-table">
-                <thead>
-                    <tr>
-                        <th>#</th>
-                        <th>Date</th>
-                        <th>Description</th>
-                        <th>Type</th>
-                        <th class="ac-num">Debit</th>
-                        <th class="ac-num">Credit</th>
-                        <th class="ac-num">Balance</th>
-                    </tr>
-                </thead>
-                <tbody id="ledgerTableBody">
-                    <tr><td colspan="7" class="ac-empty">Select a party to view ledger</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
-
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-<script src="~/js/pdf-pages.js" asp-append-version="true"></script>
 <script>
     window.addEventListener('DOMContentLoaded', () => {
         const today = new Date();
-        document.getElementById('ledgerTo').value   = today.toISOString().split('T')[0];
-        document.getElementById('ledgerFrom').value = new Date(today.getFullYear(), today.getMonth() - 1, today.getDate()).toISOString().split('T')[0];
+        document.getElementById('ledgerTo').value   = localDate(today);
+        document.getElementById('ledgerFrom').value = localDate(new Date(today.getFullYear(), today.getMonth() - 1, today.getDate()));
         loadParties();
     });
+
+    let allParties = [];
 
     function loadParties() {
         fetch('/Accounts/GetParties')
             .then(r => r.json())
             .then(res => {
-                const sel = document.getElementById('ledgerParty');
-                (res.data || []).forEach(p => {
-                    const o = document.createElement('option');
-                    o.value = p.value;
-                    o.textContent = `${p.text} [${capitalize(p.partyType)}]`;
-                    sel.appendChild(o);
-                });
+                allParties = res.data || [];
+                fillParties();
+                openRequestedParty();
             });
+    }
+
+    // Only the chosen type is listed; a party marked "both" belongs to either list.
+    function fillParties() {
+        const type = document.getElementById('ledgerType').value;
+        const sel = document.getElementById('ledgerParty');
+        sel.length = 0;
+        sel.add(new Option(`— Select ${capitalize(type)} —`, ''));
+        allParties.filter(p => p.partyType === type || p.partyType === 'both')
+            .forEach(p => sel.add(new Option(p.text, p.value)));
+    }
+
+    // The Outstanding Report's "Ledger" button asks for one party by ?partyId=.
+    function openRequestedParty() {
+        const id = new URLSearchParams(location.search).get('partyId');
+        const party = allParties.find(p => String(p.value) === id);
+        if (!party) return;
+        document.getElementById('ledgerType').value = party.partyType === 'supplier' ? 'supplier' : 'customer';
+        fillParties();
+        document.getElementById('ledgerParty').value = id;
+        applyLedger();
+    }
+
+    function changeType() {
+        fillParties();
+        resetLedger();
     }
 
     function applyLedger() {
@@ -160,43 +160,13 @@
         fetch(`/Accounts/GetLedger?${params}`)
             .then(r => r.json())
             .then(res => {
-                if (!res.success) return;
+                // A slow reply for a party that is no longer selected is ignored.
+                if (!res.success || document.getElementById('ledgerParty').value !== partyId) return;
 
-                const s = res.summary;
-                document.getElementById('sumDebit').textContent   = 'Rs. ' + s.totalDebit.toFixed(2);
-                document.getElementById('sumCredit').textContent  = 'Rs. ' + s.totalCredit.toFixed(2);
-                document.getElementById('sumBalance').textContent = 'Rs. ' + s.balance.toFixed(2);
-                document.getElementById('sumBalanceLabel').textContent = (s.balanceDescription || s.balanceType);
-
-                const card = document.getElementById('sumCard');
-                card.className = 'ac-balance-card ' + (s.balance === 0 ? 'ac-card-green' : 'ac-card-red');
-
-                const picker = document.getElementById('ledgerParty');
-                document.getElementById('printPartyName').textContent = picker.options[picker.selectedIndex].textContent;
-                document.getElementById('printDate').textContent = new Date().toLocaleString();
-
-                const isSheet = Array.isArray(res.sheet);
-                document.getElementById('sheetSection').style.display       = isSheet ? '' : 'none';
-                document.getElementById('ledgerSummary').style.display      = isSheet ? 'none' : '';
-                document.getElementById('ledgerTableSection').style.display = isSheet ? 'none' : '';
-                if (isSheet) { renderSheet(res.sheet, s); return; }
-
-                const tbody = document.getElementById('ledgerTableBody');
-                if (!res.data.length) {
-                    tbody.innerHTML = '<tr><td colspan="7" class="ac-empty">No transactions for this period</td></tr>';
-                    return;
-                }
-
-                tbody.innerHTML = res.data.map((r, i) => `
-                    <tr class="${r.transactionType === 'Payment' || r.transactionType === 'Receipt' ? 'ac-row-debit' : 'ac-row-credit'}">
-                        <td>${i + 1}</td>
-                        <td>${r.date}</td>
-                        <td>${esc(r.description)}</td>
-                        <td><span class="ac-type-badge ac-type-${r.transactionType.toLowerCase()}">${r.transactionType}</span></td>
-                        <td class="ac-num">${r.debit  > 0 ? 'Rs. ' + r.debit.toFixed(2)  : '–'}</td>
-                        <td class="ac-num">${r.credit > 0 ? 'Rs. ' + r.credit.toFixed(2) : '–'}</td>
-                        <td class="ac-num ac-balance-cell"><strong>Rs. ${r.balance.toFixed(2)}</strong></td>
-                    </tr>`).join('');
+                document.getElementById('stPeriod').textContent = (from ? sheetDate(from) : 'Start') + ' to ' + (to ? sheetDate(to) : 'today');
+                document.getElementById('printDate').textContent = new Date().toLocaleString('en-GB');
+                document.getElementById('sheetSection').style.display = '';
+                renderSheet(res.sheet, res.summary);
             });
     }
 
@@ -204,11 +174,26 @@
     const plain = n => n == null ? '' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 4 });
     const sheetDate = d => d ? d.split('-').reverse().join('/') : '';
 
+    // Heading words per party type.
+    const sheetWords = {
+        customer: ['Customer', 'Ctn Qty', 'Gate Pass'],
+        supplier: ['Supplier', 'Qty', 'Ref / Bill No'],
+        both:     ['Party', 'Qty', 'Gate Pass / Bill No']
+    };
+
     function renderSheet(rows, s) {
-        // The sheet's Debit is money received and its Credit is goods sent, the reverse of the accounting columns.
+        const [nameLabel, qtyHead, refHead] = sheetWords[s.partyType] || sheetWords.both;
+        document.getElementById('sheetNameLabel').textContent = nameLabel;
+        document.getElementById('sheetQtyHead').textContent   = qtyHead;
+        document.getElementById('sheetRefHead').textContent   = refHead;
+        const total = key => rows.reduce((sum, r) => sum + r[key], 0);
+        // The first line is the opening balance when the server added one.
+        const opening = rows.length && /^(Party opening balance|Opening balance brought forward)$/.test(rows[0].description) ? rows[0].balance : 0;
         document.getElementById('sheetName').textContent    = s.partyName;
-        document.getElementById('sheetDebit').textContent   = money(s.totalCredit);
-        document.getElementById('sheetCredit').textContent  = money(s.totalDebit);
+        document.getElementById('sheetContact').textContent = [s.phone, s.address].filter(Boolean).join('  |  ');
+        document.getElementById('sheetOpening').textContent = money(opening);
+        document.getElementById('sheetDebit').textContent   = money(total('debit'));
+        document.getElementById('sheetCredit').textContent  = money(total('credit'));
         document.getElementById('sheetBalance').textContent = money(s.signedBalance);
         document.getElementById('sheetStatus').textContent  = s.balanceDescription;
         document.getElementById('sheetBody').innerHTML = rows.length ? rows.map(r => `
@@ -220,43 +205,101 @@
                 <td class="ac-num">${r.debit  !== 0 ? money(r.debit)  : ''}</td>
                 <td class="ac-num">${r.credit !== 0 ? money(r.credit) : ''}</td>
                 <td class="ac-num"><strong>${money(r.balance)}</strong></td>
-                <td>${esc(r.gatePass)}</td>
+                <td>${esc(r.reference)}</td>
                 <td></td>
-            </tr>`).join('') : '<tr><td colspan="9" class="ac-empty">No transactions for this period</td></tr>';
+            </tr>`).join('') + `
+            <tr class="st-total">
+                <td colspan="4">Total</td>
+                <td class="ac-num">${money(total('debit'))}</td>
+                <td class="ac-num">${money(total('credit'))}</td>
+                <td class="ac-num">${money(s.signedBalance)}</td>
+                <td colspan="2"></td>
+            </tr>` : '<tr><td colspan="9" class="ac-empty">No transactions for this period</td></tr>';
     }
 
     function resetLedger() {
         document.getElementById('ledgerParty').value = '';
-        document.getElementById('ledgerSummary').style.display      = 'none';
-        document.getElementById('ledgerTableSection').style.display = 'none';
-        document.getElementById('sheetSection').style.display       = 'none';
+        document.getElementById('sheetSection').style.display = 'none';
+    }
+
+    // A4 landscape; the page width fits inside the PDF margins, in CSS pixels.
+    const PDF_MARGIN = [10, 8, 12, 8], PDF_WIDTH = 1044;
+
+    // Page height exactly as html2pdf cuts its drawing; its own page-break rounding drifts on long reports.
+    function pdfPageHeight(container, ratio, scale) {
+        const drawnWidth = Math.floor(Math.ceil(container.getBoundingClientRect().width) * scale);
+        return Math.floor(drawnWidth * ratio) / scale;
+    }
+
+    // Splits the table into one table per PDF page so every page starts with the column headings.
+    // It works on html2pdf's own copy of the page, which is what gets drawn.
+    function splitForPdf(page, pageHeight) {
+        const table = page.querySelector('.ac-sheet'), body = table.tBodies[0], heads = [...table.tHead.rows[0].cells];
+        const widths = heads.map(h => h.getBoundingClientRect().width);
+        heads.forEach((h, i) => h.style.width = widths[i] + 'px');
+        table.style.tableLayout = 'fixed';
+        const offset = el => el.getBoundingClientRect().top - page.getBoundingClientRect().top;
+        const headHeight = table.tHead.getBoundingClientRect().height;
+        let used = offset(table) + headHeight;
+        const pages = [[]];
+        [...body.rows].map(row => [row, row.getBoundingClientRect().height]).forEach(([row, height]) => {
+            if (used + height > pageHeight - 10 && pages[pages.length - 1].length) { pages.push([]); used = headHeight; }
+            pages[pages.length - 1].push(row);
+            used += height;
+        });
+        // Take later pages' rows out first, so each new table is measured without rows still waiting above it.
+        pages.slice(1).flat().forEach(row => row.remove());
+        let last = table.closest('.ac-table-card');
+        pages.slice(1).forEach((rows, index) => {
+            const next = last.cloneNode(false), copy = table.cloneNode(false);
+            copy.appendChild(table.tHead.cloneNode(true));
+            copy.appendChild(document.createElement('tbody')).append(...rows);
+            next.appendChild(copy);
+            const gap = document.createElement('div');
+            last.after(gap, next);
+            // A spacer block (not a margin, which can merge with its neighbour) puts the table at the top of its page.
+            gap.style.height = Math.max(0, Math.ceil((index + 1) * pageHeight - offset(next))) + 'px';
+            last = next;
+        });
     }
 
     function downloadPDF() {
+        if (document.getElementById('sheetSection').style.display === 'none') { alert('Select a party first.'); return; }
         const btn        = document.getElementById('pdfBtn');
         const filterBar  = document.getElementById('filterBar');
         const ledgerPage = document.getElementById('ledgerPage');
         const pageHeader = ledgerPage.querySelector('.ac-page-header');
-        const printHdr   = document.getElementById('printHeader');
 
-        document.getElementById('printDate').textContent = new Date().toLocaleString();
+        document.getElementById('printDate').textContent = new Date().toLocaleString('en-GB');
         filterBar.style.display  = 'none';
         pageHeader.style.display = 'none';
-        printHdr.style.display   = 'block';
         btn.disabled = true; btn.textContent = '⏳…';
 
         document.body.classList.add('pdf-exporting');
+        ledgerPage.style.width = PDF_WIDTH + 'px';
+        // A canvas has a maximum height, so very long statements render at a slightly lower sharpness.
+        const scale = Math.min(2, 55000 / ledgerPage.scrollHeight);
+
         html2pdf().set({
-            pagebreak:   PdfPages.options,
-            margin:      [10, 8, 10, 8],
-            filename:    `Ledger_${new Date().toISOString().split('T')[0]}.pdf`,
-            html2canvas: { scale: 2, useCORS: true, logging: false },
+            pagebreak:   { mode: [] },
+            margin:      PDF_MARGIN,
+            filename:    `Statement_${localDate()}.pdf`,
+            html2canvas: { scale, useCORS: true, logging: false },
             jsPDF:       { unit: 'mm', format: 'a4', orientation: 'landscape' }
-        }).from(ledgerPage).save().finally(() => {
+        }).from(ledgerPage).toContainer().then(function () {
+            const box = this.prop.container;
+            splitForPdf(box.firstElementChild, pdfPageHeight(box, this.prop.pageSize.inner.ratio, scale));
+        }).toPdf().get('pdf').then(pdf => {
+            const count = pdf.internal.getNumberOfPages();
+            for (let i = 1; i <= count; i++) {
+                pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(100);
+                pdf.text(`Page ${i} of ${count}`, 289, 204, { align: 'right' });
+            }
+        }).save().finally(() => {
+            ledgerPage.style.width = '';
             document.body.classList.remove('pdf-exporting');
             filterBar.style.display  = '';
             pageHeader.style.display = '';
-            printHdr.style.display   = 'none';
             btn.disabled = false; btn.textContent = '⬇️ PDF';
         });
     }

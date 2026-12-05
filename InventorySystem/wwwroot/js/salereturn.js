@@ -87,7 +87,7 @@ function addNewRow() {
         <td>${rowCounter}</td>
         <td>
             <div style="display:flex;align-items:center;gap:0.3rem;">
-                <input type="text" class="table-input" placeholder="ID" readonly style="flex:1;">
+                <input type="hidden" class="table-input" placeholder="ID" readonly>
                 <button type="button" class="item-lookup-icon" onclick="openItemLookup(this)">🔍</button>
             </div>
         </td>
@@ -176,7 +176,7 @@ function resetForm() {
     editId = null;
     const header = document.querySelector('.page-header h2');
     if (header) header.textContent = '↩️ Sale Return';
-    document.getElementById('returnDate').value      = new Date().toISOString().split('T')[0];
+    document.getElementById('returnDate').value      = localDate();
     document.getElementById('originalSaleId').value  = '';
     document.getElementById('customerAccount').value = '';
     document.getElementById('hftxtCustomerId').value = '';
@@ -291,7 +291,7 @@ function closeCustomerModal() {
 
 function loadCustomers() {
     const tbody = document.getElementById('customerTableBody');
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;">Loading...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2rem;">Loading...</td></tr>';
 
     fetch('/Parties/GetCustomers')
         .then(res => res.json())
@@ -305,7 +305,7 @@ function loadCustomers() {
         })
         .catch(() => {
             document.getElementById('customerTableBody').innerHTML =
-                '<tr><td colspan="7" style="text-align:center;padding:2rem;color:#dc3545;">Error loading customers.</td></tr>';
+                '<tr><td colspan="6" style="text-align:center;padding:2rem;color:#dc3545;">Error loading customers.</td></tr>';
         });
 }
 
@@ -317,7 +317,6 @@ function displayCustomers(customers) {
     customers.forEach(c => {
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td>${c.partyId}</td>
             <td>${escapeHtml(c.partyName)}</td>
             <td>${c.partyType}</td>
             <td>${escapeHtml(c.contactPerson || '-')}</td>
@@ -385,7 +384,7 @@ function closeItemModal() {
 
 function loadItems() {
     const tbody = document.getElementById('itemTableBody');
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;">Loading...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:2rem;">Loading...</td></tr>';
 
     fetch('/Item/GetItems')
         .then(res => res.json())
@@ -404,7 +403,7 @@ function loadItems() {
             }
         })
         .catch(() => {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:#dc3545;">Error loading items.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:2rem;color:#dc3545;">Error loading items.</td></tr>';
         });
 }
 
@@ -426,8 +425,8 @@ function displayItems(items) {
 
     items.forEach(item => {
         const row = document.createElement('tr');
+        row.dataset.itemId = item.itemId;
         row.innerHTML = `
-            <td>${item.itemId}</td>
             <td>${escapeHtml(item.itemName)}</td>
             <td>${escapeHtml(item.categoryName || '-')}</td>
             <td>${parseFloat(item.salePrice || 0).toFixed(2)}</td>
@@ -482,7 +481,7 @@ document.addEventListener('keydown', function (e) {
         onCreated:async item=>{
             document.getElementById('itemSearchInput').value='';document.getElementById('categoryFilter').value='';loadItems();
             await ItemQuickCreate.waitFor(()=>allItems.some(i=>String(i.itemId)===String(item.itemId)));
-            const found=allItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.cells[0]?.textContent.trim()===String(item.itemId));
+            const found=allItems.find(i=>String(i.itemId)===String(item.itemId)),row=[...document.querySelectorAll('#itemTableBody tr')].find(r=>r.dataset.itemId===String(item.itemId));
             if(found&&row){selectItemRow(row,found);row.scrollIntoView({block:'nearest'});}
         }});
     document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go();

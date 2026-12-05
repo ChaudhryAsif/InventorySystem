@@ -84,7 +84,7 @@
     const typeLabels = { PV:'Payment', RV:'Receipt', JV:'Journal', CV:'Contra', DN:'Debit Note', CN:'Credit Note' };
 
     // Set today as default
-    const today = new Date().toISOString().split('T')[0];
+    const today = localDate();
     document.getElementById('from').value = today;
     document.getElementById('to').value   = today;
 
