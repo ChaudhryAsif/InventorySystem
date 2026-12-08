@@ -80,10 +80,10 @@ public class GatePassAccountsTests
         Assert.Equal(0, await Owed(db, 901)); Assert.Empty(await new AccountService(db).GetOutstandingReportAsync("customer")); Assert.Null((await db.GatePasses.SingleAsync()).GLVoucherId);
     }
 
-    [Fact] public async Task AnInwardPass_AndAZeroAmountPass_PostNothing()
+    [Fact] public async Task AZeroAmountPass_PostsNothing()
     {
         using var db = Db(); var c = Gate(db);
-        Assert.IsType<OkObjectResult>(await c.Save(Pass(direction: "Inward"))); Assert.IsType<OkObjectResult>(await c.Save(Pass(price: 0)));
+        Assert.IsType<OkObjectResult>(await c.Save(Pass(price: 0)));
         Assert.Empty(await db.AccountLedger.ToListAsync()); Assert.All(await db.GatePasses.ToListAsync(), g => Assert.Null(g.GLVoucherId));
     }
 

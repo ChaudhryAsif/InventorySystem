@@ -151,7 +151,7 @@ namespace InventorySystem.Controllers
                 _context.SaveChanges(); // materialise PurchaseId
 
                 await ApplyPurchaseLinesAndStockAsync(invoice, validItems, branchId);
-                await PostLedgerForPurchaseAsync(invoice);
+                // Nothing is posted: the Inward gate pass books the purchase and its payment.
 
                 transaction.Commit();
                 return Ok(new { success = true, message = "Invoice saved successfully", id = invoice.PurchaseId });
@@ -200,8 +200,10 @@ namespace InventorySystem.Controllers
                     return BadRequest(new { success = false, message = ex.Message });
                 }
                 var bodies = _context.PurchaseInvoiceBody.Where(b => b.PurchaseId == invoice.PurchaseId).ToList();
+                // An invoice that charged the supplier before the Inward gate pass took over keeps doing so when edited.
+                var hadPosting = await _context.AccountLedger.AnyAsync(l => l.TransactionType == TransactionTypes.PurchaseInvoice && l.ReferenceId == invoice.PurchaseId && !l.IsVoid);
 
-                // Apply only the net change: old receipts may already be consumed.
+                // Apply only the net change; stock may go below zero when the goods were already used.
                 var stockChanges = new Dictionary<(long ItemId, int BranchId), decimal>();
                 foreach (var body in bodies.Where(b => b.Itemid.HasValue))
                 {
@@ -214,7 +216,7 @@ namespace InventorySystem.Controllers
                     stockChanges[key] = stockChanges.GetValueOrDefault(key) + (line.Quantity ?? 0);
                 }
                 foreach (var change in stockChanges.Where(c => c.Value != 0))
-                    await _stock.AdjustAsync(change.Key.ItemId, change.Key.BranchId, change.Value);
+                    await _stock.AdjustAsync(change.Key.ItemId, change.Key.BranchId, change.Value, allowNegative: true);
 
                 await ReversePurchaseEffectsAsync(invoice, bodies, adjustStock: false);
                 _context.SaveChanges();
@@ -235,7 +237,7 @@ namespace InventorySystem.Controllers
                 invoice.AmountPaid = model.NetAmount;
 
                 await ApplyPurchaseLinesAndStockAsync(invoice, validItems, branchId, adjustStock: false);
-                await PostLedgerForPurchaseAsync(invoice);
+                if (hadPosting) await PostLedgerForPurchaseAsync(invoice);
 
                 transaction.Commit();
                 return Ok(new { success = true, message = "Invoice updated successfully", id = invoice.PurchaseId });
@@ -465,7 +467,7 @@ namespace InventorySystem.Controllers
             _context.SaveChanges();
         }
 
-        /// <summary>Posts the supplier payable + (for non-credit) the payment voucher and ledger.</summary>
+        /// <summary>Only for invoices posted before the Inward gate pass took over accounts: they keep their charge and payment when edited.</summary>
         private async Task PostLedgerForPurchaseAsync(PurchaseInvoice invoice)
         {
             if (!int.TryParse(invoice.VendorID, out var vendorPartyId) || vendorPartyId <= 0)
@@ -533,11 +535,11 @@ namespace InventorySystem.Controllers
         {
             var branchId = invoice.BranchID ?? 1;
 
-            // Restore stock: goods were added on save, so we subtract on reversal
+            // Restore stock: goods were added on save, so we subtract on reversal (may go below zero)
             foreach (var body in adjustStock ? bodies : [])
             {
                 if (body.Itemid == null) continue;
-                await _stock.AdjustAsync(body.Itemid.Value, branchId, -(body.Quantity ?? 0));
+                await _stock.AdjustAsync(body.Itemid.Value, branchId, -(body.Quantity ?? 0), allowNegative: true);
             }
 
             // Remove the purchase-invoice payable ledger row(s)

@@ -2,13 +2,12 @@
 //  cells[0]  #
 //  cells[1]  Item ID input + 🔍 lookup button
 //  cells[2]  Item Name (readonly)
-//  cells[3]  Avail. Stock (readonly, green tint)   ← extra vs purchase
-//  cells[4]  Quantity                              data-field="qty"
-//  cells[5]  Sale Price                            data-field="price"
-//  cells[6]  Disc %                                data-field="disc"
-//  cells[7]  Disc Amt (readonly, calculated)
-//  cells[8]  Total    (readonly, calculated)
-//  cells[9]  Remove button
+//  cells[3]  Quantity                              data-field="qty"
+//  cells[4]  Sale Price                            data-field="price"
+//  cells[5]  Disc %                                data-field="disc"
+//  cells[6]  Disc Amt (readonly, calculated)
+//  cells[7]  Total    (readonly, calculated)
+//  cells[8]  Remove button
 // ───────────────────────────────────────────────────────────────────────────
 
 // Self-contained placeholder — via.placeholder.com is no longer online, so items
@@ -28,8 +27,6 @@ let savedProductionOrderId = null;
 let gatePasses = [];
 // Gate passes on this invoice ({id, number}); any number of passes can be added.
 let linkedPasses = [];
-// Any sale may take stock below zero; the user confirms a warning when it does.
-const allowShortStock = true;
 const gatePassMode = () => linkedPasses.length > 0;
 const passNumbers = () => linkedPasses.map(p => p.number).join(', ');
 // Outward is a normal sale. Inward is for suppliers and others named on Inward gate passes; it changes no stock or accounts.
@@ -38,7 +35,6 @@ const invoiceType = () => typeInputs().find(i => i.checked)?.value || 'Outward';
 const inward = () => invoiceType() === 'Inward';
 const partyWord = () => inward() ? 'party' : 'customer';
 const typeQuery = () => '&invoiceType=' + invoiceType();
-const stockNote = () => inward() ? '' : 'Stock may go below zero.';
 
 // Words on the screen follow the chosen type.
 function applyInvoiceType() {
@@ -87,7 +83,7 @@ window.addEventListener('DOMContentLoaded', async function () {
     if (id) {
         editId = parseInt(id);
         await loadInvoiceForEdit(editId);
-        showGatePassBox(gatePassMode() ? 'Made from gate pass ' + passNumbers() + '. ' + stockNote() : '');
+        showGatePassBox(gatePassMode() ? 'Made from gate pass ' + passNumbers() + '.' : '');
     } else {
         applyInvoiceType();
         addNewRow();
@@ -135,15 +131,12 @@ async function loadInvoiceForEdit(id) {
         (inv.items || []).forEach(it => {
             addNewRow();
             const row = document.querySelector('#itemsBody tr:last-child');
-            const avail = parseFloat(it.availStock) || 0;
             row.cells[1].querySelector('input').value = it.itemId;
             row.cells[2].querySelector('input').value = it.descr || '';
-            row.cells[3].querySelector('input').value = avail;
-            const qtyInput = row.cells[4].querySelector('input');
+            const qtyInput = row.cells[3].querySelector('input');
             qtyInput.value = it.quantity;
-            if (!allowShortStock) qtyInput.max = avail;
-            row.cells[5].querySelector('input').value = parseFloat(it.salePrice || 0).toFixed(2);
-            row.cells[6].querySelector('input').value = it.discPer || 0;
+            row.cells[4].querySelector('input').value = parseFloat(it.salePrice || 0).toFixed(2);
+            row.cells[5].querySelector('input').value = it.discPer || 0;
             setSaleUnit(row,it.stockUnit);
             if (gatePassMode()) { row.dataset.fromPass = '1'; row.dataset.passes = linkedPasses.map(p => p.id).join(' '); }
             calculateRowTotal(row);
@@ -175,7 +168,6 @@ function addNewRow() {
             </div>
         </td>
         <td><input type="text" class="table-input" placeholder="Enter item name" readonly></td>
-        <td><input type="text" class="table-input stock-avail" value="0" readonly></td>
         <td><input type="number" class="table-input" value="0" min="0" step="0.01" data-field="qty"></td>
         <td><input type="number" class="table-input" value="0" step="0.01" data-field="price"></td>
         <td><input type="number" class="table-input highlight" value="0" min="0" max="100" data-field="disc"></td>
@@ -185,7 +177,7 @@ function addNewRow() {
     `;
 
     tbody.appendChild(newRow);
-    const unit=document.createElement("small");unit.className="sale-unit";newRow.cells[4].append(unit);
+    const unit=document.createElement("small");unit.className="sale-unit";newRow.cells[3].append(unit);
 
     newRow.querySelectorAll('input[data-field]').forEach(input => {
         input.addEventListener('input', function () {
@@ -232,30 +224,18 @@ function updateRowNumbers() {
 // ── Calculations ────────────────────────────────────────────────────────────
 // ── Calculations ────────────────────────────────────────────────────────────
 function calculateRowTotal(row) {
-    const qtyInput = row.cells[4].querySelector('input');
-    const avail = parseFloat(row.cells[3].querySelector('input').value) || 0;
-    let qty = parseFloat(qtyInput.value) || 0;
+    const qtyInput = row.cells[3].querySelector('input');
+    const qty = parseFloat(qtyInput.value) || 0;
 
-    // ── Clamp qty to available stock ──────────────────────────────────────
-    if (!allowShortStock && avail > 0 && qty > avail) {
-        qty = avail;
-        qtyInput.value = avail;
-        qtyInput.style.outline = '2px solid #dc3545';
-        qtyInput.title = `⚠️ Max available stock: ${avail}`;
-    } else {
-        qtyInput.style.outline = '';
-        qtyInput.title = avail > 0 && !allowShortStock ? `Max available: ${avail}` : '';
-    }
-
-    const price = parseFloat(row.cells[5].querySelector('input').value) || 0;
-    const discPct = parseFloat(row.cells[6].querySelector('input').value) || 0;
+    const price = parseFloat(row.cells[4].querySelector('input').value) || 0;
+    const discPct = parseFloat(row.cells[5].querySelector('input').value) || 0;
 
     const subtotal = qty * price;
     const discAmt = (subtotal * discPct) / 100;
     const total = subtotal - discAmt;
 
-    row.cells[7].querySelector('input').value = discAmt.toFixed(2);
-    row.cells[8].querySelector('input').value = total.toFixed(2);
+    row.cells[6].querySelector('input').value = discAmt.toFixed(2);
+    row.cells[7].querySelector('input').value = total.toFixed(2);
 
     calculateTotals();
 }
@@ -265,8 +245,8 @@ function calculateTotals() {
     let totalQty = 0, invoiceTotal = 0;const quantities={};
 
     rows.forEach(row => {
-        const q=Number(row.cells[4].querySelector('input').value)||0;totalQty+=q;if(row.dataset.unit)quantities[row.dataset.unit]=(quantities[row.dataset.unit]||0)+q;
-        invoiceTotal += parseFloat(row.cells[8].querySelector('input').value) || 0;
+        const q=Number(row.cells[3].querySelector('input').value)||0;totalQty+=q;if(row.dataset.unit)quantities[row.dataset.unit]=(quantities[row.dataset.unit]||0)+q;
+        invoiceTotal += parseFloat(row.cells[7].querySelector('input').value) || 0;
     });
 
     const gstPct   = parseFloat(document.getElementById('gstPercent').value) || 0;
@@ -374,7 +354,7 @@ async function onGatePassPick() {
     if (!pass) return;
     // Adding the same pass twice would double its quantities, so only that case is refused.
     if (linkedPasses.some(p => p.id === pass.id)) { popupStatus('Gate pass ' + pass.passNumber + ' is already added to this invoice.'); return; }
-    if (pickedRows.some(r => r.pass?.id === pass.id)) { popupStatus('Gate pass ' + pass.passNumber + ' is already in the list.'); return; }
+    if (pickedRows.some(r => r.pass?.id === pass.id || r.periodPasses?.some(p => p.id === pass.id))) { popupStatus('Gate pass ' + pass.passNumber + ' is already in the list.'); return; }
     for (const line of pass.lines) pickedRows.push({ pass, line: { ...line }, qty: Number(line.quantity) });
     renderPicked();
     popupStatus('Gate pass ' + pass.passNumber + ': ' + pass.lines.length + ' item(s) listed. Remove any you do not want, add more items, then press Select Item.');
@@ -391,15 +371,15 @@ function renderPicked() {
     for (const row of pickedRows) {
         const fromPass = !!row.pass;
         const name = fromPass ? (row.line.itemName || row.line.description || 'Item') + (row.line.itemId ? '' : ' (pick the item on the invoice)') : row.item.itemName;
-        const price = fromPass ? Number(row.line.price || 0) : Number(row.item.salePrice) || 0;
+        const price = fromPass ? Number(row.line.price || 0) : row.price ?? (Number(row.item.salePrice) || 0);
         const qty = document.createElement('input');
         qty.type = 'number'; qty.min = '0'; qty.step = (fromPass ? row.line.unit : row.item.stockUnit) === 'pcs' ? '1' : '0.001'; qty.value = row.qty; qty.className = 'picked-qty';
         qty.oninput = () => { row.qty = parseFloat(qty.value) || 0; };
         const remove = document.createElement('button');
         remove.type = 'button'; remove.className = 'picked-remove'; remove.textContent = '✖'; remove.title = 'Remove';
-        remove.onclick = () => { pickedRows = pickedRows.filter(r => r !== row); renderPicked(); };
+        remove.onclick = () => { pickedRows = pickedRows.filter(r => r !== row); renderPicked(); popupStatus(pickedRows.length ? pickedRows.length + ' item(s) in the list. Press Select Item when ready.' : ''); };
         const tr = document.createElement('tr');
-        for (const c of [name, qty, price.toFixed(2), fromPass ? row.pass.passNumber : 'Added', remove]) {
+        for (const c of [name, qty, price.toFixed(2), fromPass ? row.pass.passNumber : row.periodPasses ? 'Gate pass date range' : 'Added', remove]) {
             const td = document.createElement('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td);
         }
         body.appendChild(tr);
@@ -421,12 +401,28 @@ async function confirmPicked() {
         byPass.get(r.pass.id).lines.push(r.line);
     }
     for (const { pass, lines } of byPass.values()) addGatePassLines({ ...pass, lines });
-    for (const { item, qty } of pickedRows.filter(r => !r.pass)) {
-        const same = rowWithItem(item.itemID);
-        if (same) { const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + qty; calculateRowTotal(same); continue; }
-        const row = freeRow(); fillRowWithItem(row, item);
-        row.cells[4].querySelector('input').value = qty; calculateRowTotal(row);
+    for (const { item, qty, periodPasses, price } of pickedRows.filter(r => !r.pass)) {
+        const existing = rowWithItem(item.itemID);
+        const row = existing || freeRow();
+        if (!existing) fillRowWithItem(row, item);
+        if (!existing && price != null) row.cells[4].querySelector('input').value = price.toFixed(2);
+        const input = row.cells[3].querySelector('input');
+        input.value = (existing ? Number(input.value || 0) : 0) + qty;
+        if (periodPasses) {
+            const ids = new Set((row.dataset.passes || '').split(' ').filter(Boolean));
+            let remaining = qty;
+            for (const pass of periodPasses) {
+                if (remaining <= 0) break;
+                ids.add(String(pass.id));
+                if (!linkedPasses.some(p => p.id === pass.id)) linkedPasses.push({ id: pass.id, number: pass.number });
+                remaining -= Number(pass.quantity);
+            }
+            row.dataset.passes = [...ids].join(' ');
+            row.dataset.fromPass = '1';
+        }
+        calculateRowTotal(row);
     }
+    if (linkedPasses.length) showGatePassBox('Gate pass ' + passNumbers() + ' added.');
     updateRowNumbers();
     calculateTotals();
     closeItemModal();
@@ -454,16 +450,15 @@ function addGatePassLines(pass) {
     for (const line of pass.lines) {
         const same = line.itemId && rowWithItem(line.itemId);
         if (same) {
-            const q = same.cells[4].querySelector('input'); q.value = Number(q.value || 0) + Number(line.quantity); calculateRowTotal(same); tag(same);
+            const q = same.cells[3].querySelector('input'); q.value = Number(q.value || 0) + Number(line.quantity); calculateRowTotal(same); tag(same);
             continue;
         }
         const row = freeRow();
         row.dataset.fromPass = '1';
         tag(row);
         setSaleUnit(row, line.unit);
-        row.cells[3].querySelector('input').value = line.availStock;
-        const qty = row.cells[4].querySelector('input'); qty.value = line.quantity; qty.removeAttribute('max');
-        row.cells[5].querySelector('input').value = Number(line.price || 0).toFixed(2);
+        const qty = row.cells[3].querySelector('input'); qty.value = line.quantity; qty.removeAttribute('max');
+        row.cells[4].querySelector('input').value = Number(line.price || 0).toFixed(2);
         if (line.itemId) {
             row.cells[1].querySelector('input').value = line.itemId;
             row.cells[2].querySelector('input').value = line.itemName || line.description || '';
@@ -475,9 +470,54 @@ function addGatePassLines(pass) {
     }
     updateRowNumbers();
     showGatePassBox('Gate pass ' + passNumbers() + ' added (last: ' + pass.passNumber + ', ' + pass.lines.length + ' line(s)). '
-        + (noItem.length ? 'Pick an item for row ' + noItem.map(n => n.row.cells[0].textContent + ' (' + n.description + ')').join(', ') + '. ' : '') + stockNote());
+        + (noItem.length ? 'Pick an item for row ' + noItem.map(n => n.row.cells[0].textContent + ' (' + n.description + ')').join(', ') + '.' : ''));
     calculateTotals();
 }
+
+let periodItemQuantities = null;
+let quantityLookupVersion = 0;
+
+async function loadPeriodQuantities() {
+    const version = ++quantityLookupVersion;
+    const modalVersion = itemLookupVersion;
+    const from = document.getElementById('itemPassFrom').value;
+    const to = document.getElementById('itemPassTo').value;
+    const uninvoicedOnly = document.getElementById('itemQuantitySource').value === 'uninvoiced';
+    const status = document.getElementById('itemQuantityStatus');
+    // The quantity source only applies once a date is chosen.
+    const usesPeriod = Boolean(from || to);
+    periodItemQuantities = usesPeriod ? new Map() : null;
+    status.hidden = !usesPeriod;
+    loadItemPicker();
+    if (!usesPeriod) { refreshPickedPeriods(); return; }
+    if (!from || !to || from > to) {
+        status.textContent = 'Choose a valid From and To date to load gate pass quantities.';
+        return;
+    }
+    status.textContent = 'Loading gate pass quantities…';
+    const params = new URLSearchParams({ customer: document.getElementById('hftxtCustomerId').value,
+        from, to, uninvoicedOnly, invoiceType: inward() ? 'Inward' : 'Outward',
+        branchId: document.getElementById('posBranch')?.value || 1 });
+    if (editId) params.set('saleId', editId);
+    try {
+        const response = await fetch('/Sale/GetGatePassItemQuantities?' + params);
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || 'Gate pass quantities unavailable.');
+        if (version !== quantityLookupVersion || modalVersion !== itemLookupVersion) return;
+        periodItemQuantities = new Map(result.items.map(i => [String(i.itemId), i]));
+        status.textContent = !result.items.length ? 'No quantities match this date range and source.' : uninvoicedOnly
+            ? 'For invoices linked to several passes, billed quantities are applied to the oldest linked pass first.'
+            : 'Quantities are based on gate passes dated within this period.';
+        loadItemPicker();
+        refreshPickedPeriods();
+    } catch (error) {
+        if (version === quantityLookupVersion && modalVersion === itemLookupVersion) status.textContent = error.message;
+    }
+}
+
+document.querySelectorAll('#itemQuantityFilters input, #itemQuantityFilters select').forEach(field => {
+    field.addEventListener('change', loadPeriodQuantities);
+});
 
 // Dropdown 2 of the item popup: the customer's items; the search box narrows the list.
 function loadItemPicker() {
@@ -486,7 +526,9 @@ function loadItemPicker() {
     select.replaceChildren(new Option('All items of this ' + partyWord(), ''));
     for (const i of allItems) {
         if (term && !(i.itemName.toLowerCase().includes(term) || (i.barcode || '').toLowerCase().includes(term) || (i.categoryName || '').toLowerCase().includes(term))) continue;
-        select.add(new Option(i.itemName, i.itemID));
+        const period = periodItemQuantities?.get(String(i.itemID));
+        if (periodItemQuantities && !period) continue;
+        select.add(new Option(period ? `${i.itemName} (${period.quantity} ${i.stockUnit || ''})` : i.itemName, i.itemID));
     }
 }
 
@@ -497,11 +539,38 @@ async function onItemPick() {
     if (item) addItemFromPopup(item);
 }
 
+// Gives a hand-picked popup row the date-range quantity and price (value / quantity), or puts it back to 1 without one.
+function applyPeriod(row) {
+    const period = periodItemQuantities?.get(String(row.item.itemID));
+    // Passes already on the invoice or listed here as their own rows are not counted twice.
+    const existingPasses = (rowWithItem(row.item.itemID)?.dataset.passes || '').split(' ').concat(pickedRows.filter(r => r.pass).map(r => String(r.pass.id)));
+    if (period && !period.passes.some(p => existingPasses.includes(String(p.id)))) {
+        row.qty = Number(period.quantity); row.periodPasses = period.passes;
+        row.price = Number(period.quantity) ? Math.round(Number(period.value) / Number(period.quantity) * 100) / 100 : null;
+    } else if (row.periodPasses) { row.qty = 1; row.periodPasses = undefined; row.price = null; }
+}
+
+// Rows picked before the dates were set follow the date range once it loads or is cleared.
+function refreshPickedPeriods() {
+    if (!pickedRows.some(r => !r.pass)) return;
+    pickedRows.filter(r => !r.pass).forEach(applyPeriod);
+    renderPicked();
+}
+
 // Adds the item as a row of the popup table; it reaches the invoice on Select Item.
 function addItemFromPopup(item) {
     if (!inward() && (item.itemType !== 'FinishedGoods' || customerGroupId && item.categoryID !== customerGroupId)) { popupStatus('This item is not in the customer group.'); return; }
     if (pickedRows.some(r => (r.pass ? r.line.itemId : r.item.itemID) == item.itemID)) { popupStatus('"' + item.itemName + '" is already in the list. Change its quantity there.'); return; }
-    pickedRows.push({ item, qty: 1 });
+    const period = periodItemQuantities?.get(String(item.itemID));
+    if (periodItemQuantities && !period) return;
+    const existingPasses = (rowWithItem(item.itemID)?.dataset.passes || '').split(' ');
+    if (period?.passes.some(p => existingPasses.includes(String(p.id)))) {
+        popupStatus('This item already includes a gate pass from the selected period. Edit its quantity on the invoice.');
+        return;
+    }
+    const row = { item, qty: 1 };
+    applyPeriod(row);
+    pickedRows.push(row);
     renderPicked();
     popupStatus('Added: ' + item.itemName + '. Add more, or press Select Item.');
 }
@@ -525,21 +594,15 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
 
     const rows = document.querySelectorAll('#itemsBody tr');
     let hasValidItem = false;
-    const stockErrors = [];
     const missingItems = [];
 
+    // Stock is not checked: an invoice may take it below zero.
     rows.forEach(row => {
         const itemName = row.cells[2].querySelector('input').value;
-        const avail    = parseFloat(row.cells[3].querySelector('input').value) || 0;
-        const qty      = parseFloat(row.cells[4].querySelector('input').value) || 0;
+        const qty      = parseFloat(row.cells[3].querySelector('input').value) || 0;
 
         if (gatePassMode() && !row.cells[1].querySelector('input').value && qty > 0) missingItems.push(row.cells[0].textContent);
-        if (itemName && qty > 0) {
-            hasValidItem = true;
-            if (qty > avail) {
-                stockErrors.push(`"${itemName}": Requested ${qty}, Available ${avail}`);
-            }
-        }
+        if (itemName && qty > 0) hasValidItem = true;
     });
 
     if (missingItems.length > 0) {
@@ -552,27 +615,21 @@ document.getElementById('saleForm').addEventListener('submit', async function (e
         return;
     }
 
-    if (stockErrors.length > 0 && !allowShortStock) {
-        await alertDialog('⚠️ Insufficient stock:\n\n' + stockErrors.join('\n'));
-        return;
-    }
-    if (stockErrors.length > 0 && !inward() && !await confirmDialog('Stock will go below zero for:\n\n' + stockErrors.join('\n') + '\n\nSave the invoice anyway?')) return;
-
     // Build items array (skip empty rows)
     const items = [];
     rows.forEach(row => {
         const itemId = row.cells[1].querySelector('input').value;
-        const qty    = parseFloat(row.cells[4].querySelector('input').value) || 0;
+        const qty    = parseFloat(row.cells[3].querySelector('input').value) || 0;
         if (!itemId || qty <= 0) return;
 
         items.push({
             ItemId:    parseInt(itemId),
             Desc:      row.cells[2].querySelector('input').value,
             Quantity:  qty,
-            SalePrice: parseFloat(row.cells[5].querySelector('input').value) || 0,
-            DiscPer:   parseFloat(row.cells[6].querySelector('input').value) || 0,
-            DiscAmt:   parseFloat(row.cells[7].querySelector('input').value) || 0,
-            Total:     parseFloat(row.cells[8].querySelector('input').value) || 0
+            SalePrice: parseFloat(row.cells[4].querySelector('input').value) || 0,
+            DiscPer:   parseFloat(row.cells[5].querySelector('input').value) || 0,
+            DiscAmt:   parseFloat(row.cells[6].querySelector('input').value) || 0,
+            Total:     parseFloat(row.cells[7].querySelector('input').value) || 0
         });
     });
 
@@ -772,6 +829,7 @@ function closeItemModal() {
 async function loadItems() {
     allItems=[];document.getElementById('categoryFilter').replaceChildren(new Option('Gate pass (optional)',''));document.getElementById('itemPickSelect').replaceChildren(new Option('All items of this '+partyWord(),''));popupStatus('');
     const version=++itemLookupVersion,customer=document.getElementById('hftxtCustomerId').value,tbody=document.getElementById('itemTableBody');
+    loadPeriodQuantities();
     clearPicked();selectedItem=null;
     try{
         if(!customer)throw new Error('Select the customer account first.');
@@ -784,7 +842,7 @@ async function loadItems() {
     }catch(e){if(version===itemLookupVersion)popupStatus(e.message);}
 }
 function setSaleUnit(row,unit){
-    row.dataset.unit=['kg','pcs','in'].includes(unit)?unit:'';const input=row.cells[4].querySelector('input');input.step=unit==='pcs'?'1':'0.001';
+    row.dataset.unit=['kg','pcs','in'].includes(unit)?unit:'';const input=row.cells[3].querySelector('input');input.step=unit==='pcs'?'1':'0.001';
     if(row.querySelector('.sale-unit'))row.querySelector('.sale-unit').textContent=row.dataset.unit.toUpperCase();
 }
 
@@ -811,18 +869,15 @@ async function selectItem() {
     document.getElementById("scanInput")?.focus();
 }
 
-// Puts an item's id, name, stock and price into a sale row.
+// Puts an item's id, name and price into a sale row.
 function fillRowWithItem(row, item) {
     setSaleUnit(row, item.stockUnit);
-    const avail = item.currentStock ?? 0;
-    const qtyInput = row.cells[4].querySelector('input');
+    const qtyInput = row.cells[3].querySelector('input');
     row.cells[1].querySelector('input').value = item.itemID;
     row.cells[2].querySelector('input').value = item.itemName;
-    row.cells[3].querySelector('input').value = avail;
-    row.cells[5].querySelector('input').value = parseFloat(item.salePrice).toFixed(2);
-    if (allowShortStock) qtyInput.removeAttribute('max'); else qtyInput.max = avail;
+    row.cells[4].querySelector('input').value = parseFloat(item.salePrice).toFixed(2);
+    qtyInput.removeAttribute('max');
     if (Number(qtyInput.value) === 0) qtyInput.value = 1;
-    qtyInput.title = `Stock: ${avail}`;
     calculateRowTotal(row);
 }
 
@@ -845,11 +900,9 @@ document.getElementById('scanInput')?.addEventListener('keydown', async e => {
     if (!result.ok) return;
     const data = await result.json(); const item = data.items?.find(i => i.barcode === code);
     if (!item) { await alertDialog('Barcode not found.', {type:'warning'}); return; }
-    if (!allowShortStock && item.currentStock < 1) { await alertDialog('Item is out of stock.', {type:'warning'}); return; }
     const existing = [...document.querySelectorAll('#itemsBody tr')].find(r => r.cells[1].querySelector('input').value == item.itemID);
     if (existing) {
-        const qty = existing.cells[4].querySelector('input');
-        if (!allowShortStock && Number(qty.value) + 1 > item.currentStock) { await alertDialog('Insufficient stock.', {type:'warning'}); return; }
+        const qty = existing.cells[3].querySelector('input');
         qty.value = Number(qty.value) + 1; calculateRowTotal(existing);
     } else {
         let row = [...document.querySelectorAll('#itemsBody tr')].find(r => !r.cells[1].querySelector('input').value);

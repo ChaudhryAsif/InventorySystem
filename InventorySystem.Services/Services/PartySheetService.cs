@@ -75,9 +75,10 @@ public sealed class PartySheetService(ApplicationDbContext db)
             if (row.TransactionType == TransactionTypes.GatePass && passes.TryGetValue(id, out var pass))
             {
                 reference = pass.PassNumber;
+                onDebit = pass.Direction != "Inward";   // an Inward pass is a purchase, posted on the credit side
                 items = pass.Lines.OrderBy(l => l.SerialNo).ThenBy(l => l.Id)
                     .Select(l => new Item(l.Description, l.TotalQuantity, l.UnitPrice, Math.Round(l.TotalQuantity * (l.UnitPrice ?? 0), 2))).ToList();
-                var difference = row.Debit - items.Sum(i => i.Amount);
+                var difference = (onDebit ? row.Debit : row.Credit) - items.Sum(i => i.Amount);
                 // Only rounding is absorbed; lines that no longer match the posted amount are shown as one posted row.
                 if (items.Count == 0 || Math.Abs(difference) > 0.01m * items.Count) items = [];
                 else items[^1] = items[^1] with { Amount = items[^1].Amount + difference };

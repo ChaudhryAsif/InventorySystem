@@ -261,12 +261,6 @@
                         <option value="RawMaterial">Raw Material</option>
                         <option value="FinishedGoods">Finished Goods</option>
                     </select>
-                    <select class="item-filter-select" id="stockFilter" onchange="filterItems()">
-                        <option value="">All Stock</option>
-                        <option value="instock">In Stock</option>
-                        <option value="lowstock">Low Stock</option>
-                        <option value="outofstock">Out of Stock</option>
-                    </select>
                 </div>
 
                 <p id="purchaseItemCount" aria-live="polite" style="font-size: .875rem; color: #64748b; margin: 0 0 .75rem;"></p>
@@ -280,12 +274,11 @@
                                 <th>Group Name</th>
                                 <th>Barcode</th>
                                 <th id="itemLookupPriceHeading" style="width: 100px;">Sale Price</th>
-                                <th style="width: 100px;">Stock</th>
                             </tr>
                         </thead>
                         <tbody id="itemTableBody">
                             <tr>
-                                <td colspan="6" style="text-align: center; padding: 2rem;">
+                                <td colspan="5" style="text-align: center; padding: 2rem;">
                                     Loading items...
                                 </td>
                             </tr>

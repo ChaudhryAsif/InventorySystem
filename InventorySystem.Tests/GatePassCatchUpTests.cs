@@ -109,6 +109,6 @@ public class GatePassCatchUpTests
             Assert.Equal("SuperAdmin", typeof(GatePassController).GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles);
         var dir = new DirectoryInfo(AppContext.BaseDirectory); while (dir != null && !File.Exists(Path.Combine(dir.FullName, "InventorySystem", "Views", "GatePass", "Index.cshtml"))) dir = dir.Parent;
         var view = File.ReadAllText(Path.Combine(dir!.FullName, "InventorySystem", "Views", "GatePass", "Index.cshtml"));
-        Assert.Contains("direction == \"Outward\" && User.IsInRole(\"SuperAdmin\")", view);
+        Assert.Contains("var canPost = User.IsInRole(\"SuperAdmin\")", view);
     }
 }

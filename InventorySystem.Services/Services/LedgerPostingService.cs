@@ -85,21 +85,40 @@ namespace InventorySystem.Core.Services
             if (customerPartyId <= 0 || amount <= 0) return null;
 
             var accounts = await GetAccountLookupAsync();
+            var inward = pass.Direction == "Inward";
+            // Outward: customer owes us for the sale. Inward: we owe the supplier for the purchase.
             var voucher = new Voucher
             {
                 VoucherType = "JV",
                 VoucherDate = pass.PassDate,
                 PartyId = customerPartyId,
                 ReferenceNo = $"GP-{pass.Id}",
-                Narration = $"Gate Pass {pass.PassNumber}",
+                Narration = (inward ? "Inward " : "") + $"Gate Pass {pass.PassNumber}",
                 BranchId = pass.BranchId,
                 CreatedBy = "system",
-                Details = new List<VoucherDetail>
-                {
-                    new VoucherDetail { AccountHeadId = accounts[TradeReceivables], PartyId = customerPartyId, Debit = amount },
-                    new VoucherDetail { AccountHeadId = accounts[Sales], Credit = amount }
-                }
+                Details = inward
+                    ? new List<VoucherDetail>
+                    {
+                        new VoucherDetail { AccountHeadId = accounts[Purchases], Debit = amount },
+                        new VoucherDetail { AccountHeadId = accounts[TradePayables], PartyId = customerPartyId, Credit = amount }
+                    }
+                    : new List<VoucherDetail>
+                    {
+                        new VoucherDetail { AccountHeadId = accounts[TradeReceivables], PartyId = customerPartyId, Debit = amount },
+                        new VoucherDetail { AccountHeadId = accounts[Sales], Credit = amount }
+                    }
             };
+            // Paid on the pass: Outward cash/bank comes in from the customer, Inward cash/bank goes out to the supplier.
+            var cashCode = CashOrBankCode(pass.PaymentMode);
+            if (cashCode != null)
+            {
+                voucher.Details.Add(inward
+                    ? new VoucherDetail { AccountHeadId = accounts[TradePayables], PartyId = customerPartyId, Debit = amount }
+                    : new VoucherDetail { AccountHeadId = accounts[cashCode], Debit = amount });
+                voucher.Details.Add(inward
+                    ? new VoucherDetail { AccountHeadId = accounts[cashCode], Credit = amount }
+                    : new VoucherDetail { AccountHeadId = accounts[TradeReceivables], PartyId = customerPartyId, Credit = amount });
+            }
 
             var (success, message, voucherId) = await _accounts.SaveVoucherAsync(voucher);
             if (!success) throw new InvalidOperationException(message);

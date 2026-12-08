@@ -2,13 +2,13 @@
 @{Layout="_Layout";var direction=(string)ViewBag.Direction;ViewData["Title"]=direction+" Gate Pass";}
 <link rel="stylesheet" href="~/css/gatepass.css" asp-append-version="true" />
 <div class="gp-page" id="gatePassApp" data-mode="list" data-direction="@direction" data-can-edit="@(await Perms.HasPermissionAsync(User, "GatePass.EditSaved") ? "true" : "false")">
-    @{var canPost = direction == "Outward" && User.IsInRole("SuperAdmin");}
+    @{var canPost = User.IsInRole("SuperAdmin");}
     <div class="gp-heading"><h2>@direction Gate Pass</h2><div class="gp-heading-actions">@if (canPost) {<button type="button" class="gp-button gp-secondary" id="gpPostOpen">Post to accounts</button>}<a class="gp-button" href="@Url.Action("Create",new{direction})">+ New Gate Pass</a></div></div>
     @if (canPost)
     {
         <div class="gp-modal" id="gpPostModal" hidden>
             <div class="gp-modal-box" role="dialog" aria-modal="true" aria-labelledby="gpPostTitle">
-                <h3 id="gpPostTitle">Outward gate passes not in accounts</h3>
+                <h3 id="gpPostTitle">@direction gate passes not in accounts</h3>
                 <label class="gp-modal-from">From date<input type="date" id="gpPostFrom" value="2026-12-01" /></label>
                 <div class="gp-table-wrap gp-modal-list"><table class="gp-table"><thead><tr><th><input type="checkbox" id="gpPostAll" aria-label="Select all ready passes" /></th><th>Pass No.</th><th>Date</th><th>Party</th><th>Amount</th><th>Note</th></tr></thead><tbody id="gpPostRows"></tbody></table></div>
                 <p id="gpPostSummary" role="status"></p>

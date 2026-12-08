@@ -128,9 +128,13 @@ public class ManufacturingFlowTests
         Assert.Empty(await db.AccountLedger.Where(l=>l.PartyId==901).ToListAsync());Assert.Empty(await db.PaymentVoucher.Where(v=>v.PartyId==901).ToListAsync());
         Assert.Null((await db.SaleInvoice.SingleAsync()).GLVoucherId);
     }
-    [Fact] public async Task OpeningAndCreditPurchase_AppearOnceInDuesAndDatedStatement()
+    [Fact] public async Task OpeningAndInwardPurchase_AppearOnceInDuesAndDatedStatement()
     {
         using var db=Db();(await db.Parties.FindAsync(900))!.OpeningBalance=10000;await db.SaveChangesAsync();await Buy(db,900,100,200);
+        // The purchase invoice no longer credits the supplier; the Inward gate pass does.
+        Assert.Equal(10000,(await new AccountService(db).GetOutstandingReportAsync("supplier")).Single().Balance);
+        var s=Services(db);var gate=new GatePassController(db,null,s.posting,Options.Create(new AccountingOptions())){ControllerContext=new ControllerContext{HttpContext=new DefaultHttpContext()}};
+        Assert.IsType<OkObjectResult>(await gate.Save(new GatePass{Direction="Inward",PartyId=900,PartyName="Supplier",BranchId=1,PassDate=DateTime.Today,Lines=[new(){Description="Paper",Unit="kg",UnitPrice=200,TotalQuantity=100}]}));
         var accounts=new AccountService(db);Assert.Equal(30000,(await accounts.GetOutstandingReportAsync("supplier")).Single().Balance);
         Assert.Equal(30000,(await accounts.GetPartyStatementAsync(900,DateTime.Today.AddDays(1),null)).Single().Balance);
         var controller=new AccountsController(db,accounts) {ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext()}};

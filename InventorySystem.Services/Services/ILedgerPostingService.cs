@@ -10,7 +10,7 @@ namespace InventorySystem.Core.Services
     public interface ILedgerPostingService
     {
         Task<int?> PostSaleAsync(SaleInvoice invoice);
-        /// <summary>Outward gate pass: Dr Trade Receivables (customer) / Cr Sales for the pass amount.</summary>
+        /// <summary>Gate pass: Outward Dr Receivables / Cr Sales, Inward Dr Purchases / Cr Payables; plus the payment when not on credit.</summary>
         Task<int?> PostGatePassAsync(GatePass pass, int customerPartyId, decimal amount);
         Task<int?> PostPurchaseAsync(PurchaseInvoice invoice);
         Task<int?> PostSaleReturnAsync(SaleReturn saleReturn);

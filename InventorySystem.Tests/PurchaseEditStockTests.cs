@@ -39,15 +39,10 @@ public class PurchaseEditStockTests
         var controller = new PurchaseController(db, new LedgerPostingService(db, new AccountService(db)),
             Options.Create(new AccountingOptions { PostToGeneralLedger = false }), new StockService(db));
         var result = await controller.Update(model);
-        if (expectedStock < 0) {
-            Assert.IsType<ObjectResult>(result);
-            Assert.Equal(50, (await db.Stock.SingleAsync()).Quantity);
-            Assert.Equal(2, await db.PurchaseInvoiceBody.CountAsync());
-        } else {
-            Assert.IsType<OkObjectResult>(result);
-            Assert.Equal(expectedStock, (await db.Stock.SingleAsync()).Quantity);
-            Assert.Equal(newQuantity, (await db.PurchaseInvoiceBody.SingleAsync()).Quantity);
-            Assert.Equal("Updated remarks", (await db.PurchaseInvoice.SingleAsync()).Remarks);
-        }
+        // Stock may go below zero (49 leaves -1).
+        Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(expectedStock, (await db.Stock.SingleAsync()).Quantity);
+        Assert.Equal(newQuantity, (await db.PurchaseInvoiceBody.SingleAsync()).Quantity);
+        Assert.Equal("Updated remarks", (await db.PurchaseInvoice.SingleAsync()).Remarks);
     }
 }

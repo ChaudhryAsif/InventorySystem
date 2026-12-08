@@ -97,7 +97,6 @@
                                 <th style="width: 50px;">#</th>
                                 <th style="width:60px"></th>
                                 <th style="width: 230px;">Item Name</th>
-                                <th style="width: 110px;">Avail. Stock</th>
                                 <th style="width: 100px;">Quantity</th>
                                 <th style="width: 130px;" id="priceHeader">Sale Price</th>
                                 <th style="width: 90px;">Disc %</th>
@@ -257,6 +256,17 @@
                         <option value="">All items of this customer</option>
                     </select>
                 </div>
+                <div class="item-search-filters" id="itemQuantityFilters">
+                    <label>Gate pass from date <input type="date" class="item-filter-select" id="itemPassFrom"></label>
+                    <label>Gate pass to date <input type="date" class="item-filter-select" id="itemPassTo"></label>
+                    <label>Quantity source
+                        <select class="item-filter-select" id="itemQuantitySource">
+                            <option value="uninvoiced">Uninvoiced quantities only</option>
+                            <option value="all">All gate pass quantities</option>
+                        </select>
+                    </label>
+                </div>
+                <p id="itemQuantityStatus" role="status" hidden></p>
                 <p id="itemPopupStatus" role="status" style="margin:.5rem 0 0;min-height:1.2em;color:#166534;font-weight:600;"></p>
                 <div class="item-table-container">
                     <table class="item-table">

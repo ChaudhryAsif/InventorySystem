@@ -548,7 +548,7 @@ function loadItems() {
     document.getElementById('itemEmptyState').style.display = 'none';
     document.getElementById('purchaseItemCount').textContent = '';
     const tbody = document.getElementById('itemTableBody');
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem;">Loading items...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem;">Loading items...</td></tr>';
 
     const vendor=document.getElementById('hftxtSupplierId').value, lookupVersion=++itemLookupVersion;
     (async () => {
@@ -579,7 +579,7 @@ function loadItems() {
         .catch(error => {
             if(lookupVersion!==itemLookupVersion)return;
             console.error('Error loading items:', error);
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading items. Please try again.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #dc3545;">Error loading items. Please try again.</td></tr>';
         });
 }
 
@@ -608,16 +608,6 @@ function displayItems(items) {
     items.forEach(item => {
         const row = document.createElement('tr');
 
-        let stockBadge = '';
-        const stock = item.currentStock || 0;
-        if (stock > 50) {
-            stockBadge = `<span class="stock-badge stock-badge-high">${stock}</span>`;
-        } else if (stock > 0) {
-            stockBadge = `<span class="stock-badge stock-badge-low">${stock}</span>`;
-        } else {
-            stockBadge = `<span class="stock-badge stock-badge-out">${stock}</span>`;
-        }
-
         row.dataset.itemId = item.itemID;
         row.innerHTML = `
                 <td><img src="${item.imageUrl || NO_IMAGE_PLACEHOLDER}" class="item-image-thumb" alt="Item"></td>
@@ -625,7 +615,6 @@ function displayItems(items) {
                 <td>${escapeHtml(item.categoryName)}</td>
                 <td>${escapeHtml(item.barcode || '-')}</td>
                 <td>Rs. ${itemLookupPrice(item).toFixed(2)} / ${escapeHtml((item.stockUnit||'').toUpperCase())}</td>
-                <td>${stockBadge} ${escapeHtml((item.stockUnit||'').toUpperCase())}</td>
             `;
 
         row.addEventListener('click', function () {
@@ -697,7 +686,6 @@ function selectItem() {
 function searchItems() {
     const searchText = document.getElementById('itemSearchInput').value.toLowerCase();
     const categoryFilter = document.getElementById('categoryFilter').value;
-    const stockFilter = document.getElementById('stockFilter').value;
 
     let filtered = allItems;
     const itemId=document.getElementById("itemNameFilter").value;if(itemId)filtered=filtered.filter(i=>String(i.itemID)===itemId);
@@ -712,16 +700,6 @@ function searchItems() {
 
     if (categoryFilter) {
         filtered = filtered.filter(item => item.itemType === categoryFilter);
-    }
-
-    if (stockFilter) {
-        filtered = filtered.filter(item => {
-            const stock = item.currentStock || 0;
-            if (stockFilter === 'instock') return stock > 50;
-            if (stockFilter === 'lowstock') return stock > 0 && stock <= 50;
-            if (stockFilter === 'outofstock') return stock === 0;
-            return true;
-        });
     }
 
     displayItems(filtered);

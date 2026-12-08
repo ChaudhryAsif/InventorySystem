@@ -14,14 +14,14 @@ namespace InventorySystem.Controllers;
 [Authorize]   // who may do what is decided by the GatePass permissions (see OperationFilter), not by role name
 public partial class GatePassController(ApplicationDbContext db,ILogger<GatePassController>? logger=null,ILedgerPostingService? ledger=null,IOptions<AccountingOptions>? accounting=null) : Controller
 {
-    // An Outward pass to a customer is the sale on the books: it debits the customer and credits Sales. The sale invoice posts nothing.
+    // An Outward pass is the sale (debits the customer); an Inward pass is the purchase (credits the supplier). Invoices post nothing new.
     private async Task PostPassAsync(GatePass pass)
     {
-        if(pass.Direction!="Outward")return;
+        var inward=pass.Direction=="Inward";
         var amount=Math.Round(pass.Lines.Sum(l=>l.TotalQuantity*(l.UnitPrice??0)),2);
         if(amount<=0)return;
         // A pass already booked through an older posted invoice must not be booked again.
-        if(await db.SaleInvoice.IgnoreQueryFilters().AnyAsync(s=>(s.GatePassId==pass.Id||db.SaleInvoiceGatePasses.Any(k=>k.SaleId==s.SaleId&&k.GatePassId==pass.Id))&&!s.IsCancelled&&(s.GLVoucherId!=null||db.AccountLedger.Any(l=>l.TransactionType==TransactionTypes.SaleInvoice&&l.ReferenceId==s.SaleId&&!l.IsVoid))))return;
+        if(!inward&&await db.SaleInvoice.IgnoreQueryFilters().AnyAsync(s=>(s.GatePassId==pass.Id||db.SaleInvoiceGatePasses.Any(k=>k.SaleId==s.SaleId&&k.GatePassId==pass.Id))&&!s.IsCancelled&&(s.GLVoucherId!=null||db.AccountLedger.Any(l=>l.TransactionType==TransactionTypes.SaleInvoice&&l.ReferenceId==s.SaleId&&!l.IsVoid))))return;
         int? partyId=pass.PartyId;
         if(partyId==null&&pass.GroupId.HasValue)
         {
@@ -30,9 +30,20 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             else if(group?.GroupType=="RawMaterial")partyId=await RawGroupAccountAsync(group);
         }
         if(partyId==null)return;
-        db.AccountLedger.Add(new AccountLedger{PartyId=partyId.Value,EntryDate=pass.PassDate,TransactionType=TransactionTypes.GatePass,ReferenceId=pass.Id,Description="Gate Pass "+pass.PassNumber,Debit=amount,Credit=0,BranchId=pass.BranchId,CreatedDate=DateTime.Now});
+        db.AccountLedger.Add(new AccountLedger{PartyId=partyId.Value,EntryDate=pass.PassDate,TransactionType=TransactionTypes.GatePass,ReferenceId=pass.Id,Description=(inward?"Inward ":"")+"Gate Pass "+pass.PassNumber,Debit=inward?0:amount,Credit=inward?amount:0,BranchId=pass.BranchId,CreatedDate=DateTime.Now});
+        // The payment follows the charge, so statements list the goods first.
+        if(pass.PaymentMode!=0)await RecordPassPaymentAsync(pass,partyId.Value,amount,inward);
         await db.SaveChangesAsync();
         if(ledger!=null&&(accounting?.Value.PostToGeneralLedger??false)){pass.GLVoucherId=await ledger.PostGatePassAsync(pass,partyId.Value,amount);await db.SaveChangesAsync();}
+    }
+    // Cash, cheque or bank on the pass: the full amount is received (Outward) or paid (Inward) on the pass date.
+    private async Task RecordPassPaymentAsync(GatePass pass,int partyId,decimal amount,bool inward)
+    {
+        var mode=pass.PaymentMode switch{1=>"Cash",2=>"Cheque",_=>"Bank Transfer"};
+        var kind=inward?"Payment":"Receipt";
+        var voucher=new PaymentVoucher{PartyId=partyId,VoucherType=kind,VoucherDate=pass.PassDate,Amount=amount,PaymentMode=mode,ReferenceNo=pass.PassNumber,GatePassId=pass.Id,BranchId=pass.BranchId,Notes="Auto-recorded, Gate Pass "+pass.PassNumber,CreatedDate=DateTime.Now};
+        db.PaymentVoucher.Add(voucher);await db.SaveChangesAsync();
+        db.AccountLedger.Add(new AccountLedger{PartyId=partyId,EntryDate=pass.PassDate,TransactionType=inward?TransactionTypes.Payment:TransactionTypes.Receipt,ReferenceId=voucher.VoucherId,Description=mode+" "+kind+" | Gate Pass "+pass.PassNumber,Debit=inward?amount:0,Credit=inward?0:amount,BranchId=pass.BranchId,CreatedDate=DateTime.Now});
     }
     // A raw material group uses the same supplier account its purchases use; it is created if there is none yet.
     private async Task<int> RawGroupAccountAsync(ItemCategory group)
@@ -49,6 +60,11 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
     private async Task VoidPassPostingAsync(GatePass pass)
     {
         foreach(var row in await db.AccountLedger.Where(l=>l.TransactionType==TransactionTypes.GatePass&&l.ReferenceId==pass.Id&&!l.IsVoid).ToListAsync())row.IsVoid=true;
+        // The payment recorded with the pass goes with it.
+        var vouchers=await db.PaymentVoucher.Where(v=>v.GatePassId==pass.Id&&!v.IsVoid).ToListAsync();
+        var voucherIds=vouchers.Select(v=>(int?)v.VoucherId).ToList();
+        foreach(var row in await db.AccountLedger.Where(l=>(l.TransactionType==TransactionTypes.Receipt||l.TransactionType==TransactionTypes.Payment)&&voucherIds.Contains(l.ReferenceId)&&!l.IsVoid).ToListAsync())row.IsVoid=true;
+        foreach(var voucher in vouchers)voucher.IsVoid=true;
         if(pass.GLVoucherId!=null&&ledger!=null){await ledger.VoidAsync(pass.GLVoucherId);pass.GLVoucherId=null;}
     }
     private static bool DirectionValid(string? direction)=>direction is "Inward" or "Outward";
@@ -279,8 +295,8 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             return BadRequest(new{success=false,message="Enter a party, date, direction and authorized branch."});
         if(model.PartyId.HasValue&&!await db.Parties.AnyAsync(p=>p.PartyId==model.PartyId&&p.Status=="active"))
             return BadRequest(new{success=false,message="Select a valid party from the list."});
-        if(model.Direction=="Outward"&&!model.PartyId.HasValue&&!model.GroupId.HasValue)
-            return BadRequest(new{success=false,message="Select the customer from the list. The gate pass books the sale to that customer."});
+        if(!model.PartyId.HasValue&&!model.GroupId.HasValue)
+            return BadRequest(new{success=false,message=model.Direction=="Inward"?"Select the supplier from the list. The gate pass books the purchase to that supplier.":"Select the customer from the list. The gate pass books the sale to that customer."});
         if(model.Id==0)
         {
             model.DepartureAt??=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,TimeZoneInfo.FindSystemTimeZoneById("Pakistan Standard Time"));
@@ -294,6 +310,7 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             var linked=model.Lines.Where(l=>l.ItemId.HasValue).ToList();
             var ids=linked.Select(l=>l.ItemId!.Value).Distinct().ToList();
             var items=await db.Items.AsNoTracking().Where(i=>ids.Contains(i.ItemID)).Select(i=>new{i.ItemID,i.ItemName,i.StockUnit,i.IsActive,GroupActive=i.Category.IsActive,i.CategoryID,i.SalePrice}).ToDictionaryAsync(i=>i.ItemID);
+            var bought=model.Direction=="Inward"?await InventorySystem.Models.InwardParties.PurchasePricesAsync(db,ids):new Dictionary<long,decimal>();
             var original=model.Id>0?await db.GatePassLines.AsNoTracking().Where(l=>l.GatePassId==model.Id&&db.GatePasses.Any(g=>g.Id==l.GatePassId)).ToListAsync():new List<GatePassLine>();
             var savedGroupId=model.Id>0?await db.GatePasses.AsNoTracking().Where(g=>g.Id==model.Id).Select(g=>g.GroupId).SingleOrDefaultAsync():null;
             if(savedGroupId.HasValue&&!model.GroupId.HasValue)return BadRequest(new{success=false,message="Select an item group. A saved group cannot be cleared."});
@@ -307,7 +324,9 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             foreach(var line in linked)
             {
                 // An Outward line with no price takes the item's sale price, so the pass always has an amount to post.
+                // An Inward line with no price takes the last purchase price.
                 if(model.Direction=="Outward"&&line.UnitPrice==null&&items.TryGetValue(line.ItemId!.Value,out var priced))line.UnitPrice=priced.SalePrice;
+                else if(model.Direction=="Inward"&&line.UnitPrice==null&&bought.TryGetValue(line.ItemId!.Value,out var cost))line.UnitPrice=cost;
                 var prior=original.FirstOrDefault(l=>l.Id==line.Id&&l.ItemId==line.ItemId);
                 if(prior!=null)
                 {
@@ -333,6 +352,7 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             return BadRequest(new{success=false,message="Enter an item description and a positive quantity for each line; use KG or PCS and 3-Ply/5-Ply packing."});
         if(model.ArrivalAt.HasValue&&model.DepartureAt<model.ArrivalAt||model.GrossWeightKg<0||model.GrossWeightKg>100000000||model.TareWeightKg<0||model.TareWeightKg>100000000||model.GrossWeightKg.HasValue&&model.TareWeightKg>model.GrossWeightKg)
             return BadRequest(new{success=false,message="Review arrival/departure times and gross/tare weights."});
+        if(model.PaymentMode is <0 or >3)return BadRequest(new{success=false,message="Choose Credit, Cash, Cheque or Bank Transfer."});
         await using var tx=await db.Database.BeginAtomicTransactionAsync();
         try
         {
@@ -346,7 +366,7 @@ public partial class GatePassController(ApplicationDbContext db,ILogger<GatePass
             pass.VehicleName=model.VehicleName;pass.VehicleNumber=model.VehicleNumber;pass.TransportCompany=model.TransportCompany;pass.BiltyNumber=model.BiltyNumber;pass.DriverName=model.DriverName;pass.DriverPhone=model.DriverPhone;
             pass.ArrivalAt=model.ArrivalAt;pass.DepartureAt=model.DepartureAt??pass.DepartureAt;pass.GrossWeightKg=model.GrossWeightKg;pass.TareWeightKg=model.TareWeightKg;
             pass.NetWeightKg=model.GrossWeightKg.HasValue&&model.TareWeightKg.HasValue?model.GrossWeightKg-model.TareWeightKg:null;
-            pass.IssuedBy=model.IssuedBy;pass.DriverSignature=model.DriverSignature;pass.GateKeeper=model.GateKeeper;pass.ReceivedBy=model.ReceivedBy;pass.ReceiverReference=model.ReceiverReference;pass.Remarks=model.Remarks;
+            pass.PaymentMode=model.PaymentMode;pass.IssuedBy=model.IssuedBy;pass.DriverSignature=model.DriverSignature;pass.GateKeeper=model.GateKeeper;pass.ReceivedBy=model.ReceivedBy;pass.ReceiverReference=model.ReceiverReference;pass.Remarks=model.Remarks;
             pass.Lines=model.Lines.Select((l,i)=>new GatePassLine{SerialNo=i+1,ItemId=l.ItemId,UnitPrice=l.UnitPrice,Description=l.Description.Trim(),PackingType=l.PackingType,PackingQuantity=l.PackingQuantity,BundleQuantity=l.BundleQuantity,OpenCartonQuantity=l.OpenCartonQuantity,CalculateFromBundles=l.CalculateFromBundles,TotalQuantity=l.TotalQuantity,Unit=l.Unit}).ToList();
             if(model.Id==0)db.GatePasses.Add(pass);
             await db.SaveChangesAsync();

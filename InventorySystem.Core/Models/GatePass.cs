@@ -39,6 +39,8 @@ public class GatePass
     public int Revision { get; set; } = 1;
     // Double-entry voucher posted for this Outward pass; null when nothing was posted.
     public int? GLVoucherId { get; set; }
+    // 0 Credit, 1 Cash, 2 Cheque, 3 Bank Transfer: anything but Credit records the full amount as paid on the pass date.
+    public int PaymentMode { get; set; }
     public List<GatePassLine> Lines { get; set; } = [];
     public string PassNumber => (Direction == "Inward" ? "IGP-" : "OGP-") + Id.ToString("D6");
 }

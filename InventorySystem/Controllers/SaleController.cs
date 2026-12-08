@@ -122,6 +122,118 @@ namespace InventorySystem.Controllers
             return Json(new { success = true, passes = result });
         }
 
+        [HttpGet]
+        public async Task<IActionResult> GetGatePassItemQuantities(string? customer, DateTime? from, DateTime? to,
+            string? invoiceType, bool uninvoicedOnly = false, int? saleId = null, int branchId = 1)
+        {
+            if (!CanReadGatePasses()) return Forbid();
+            if (string.IsNullOrWhiteSpace(customer) || !from.HasValue || !to.HasValue || from.Value.Date > to.Value.Date)
+                return BadRequest(new { success = false, message = "Select a party and a valid gate pass date range." });
+
+            var inward = invoiceType == "Inward";
+            IQueryable<GatePass> mine;
+            try { mine = await PartyPassesAsync(customer, inward); }
+            catch (InvalidOperationException ex) { return BadRequest(new { success = false, message = ex.Message }); }
+
+            var start = from.Value.Date;
+            var end = to.Value.Date;
+            mine = mine.Where(p => !p.IsCancelled);
+            if (!uninvoicedOnly) mine = mine.Where(p => p.PassDate.Date >= start && p.PassDate.Date <= end);
+
+            var passes = await mine.AsNoTracking().OrderBy(p => p.PassDate).ThenBy(p => p.Id)
+                .Select(p => new { p.Id, p.PassNumber, p.PassDate, p.BranchId, Lines = p.Lines
+                    .Where(l => l.ItemId != null && l.TotalQuantity > 0)
+                    .Select(l => new { ItemId = l.ItemId!.Value, l.TotalQuantity, l.UnitPrice }).ToList() }).ToListAsync();
+            var quantities = passes.SelectMany(p => p.Lines.GroupBy(l => l.ItemId)
+                .Select(g => (PassId: p.Id, ItemId: g.Key, Quantity: g.Sum(l => l.TotalQuantity))))
+                .ToDictionary(x => (x.PassId, x.ItemId), x => x.Quantity);
+            // Gate pass price per pass and item; a line without one takes the same default as saving the pass.
+            var itemIds = passes.SelectMany(p => p.Lines).Select(l => l.ItemId).Distinct().ToList();
+            var defaults = inward ? await InwardParties.PurchasePricesAsync(_context, itemIds)
+                : await _context.Items.AsNoTracking().Where(i => itemIds.Contains(i.ItemID) && i.SalePrice != null).ToDictionaryAsync(i => i.ItemID, i => i.SalePrice!.Value);
+            var rates = passes.SelectMany(p => p.Lines.GroupBy(l => l.ItemId).Select(g => (Key: (p.Id, g.Key),
+                    Rate: g.Sum(l => l.TotalQuantity * (l.UnitPrice ?? defaults.GetValueOrDefault(g.Key))) / g.Sum(l => l.TotalQuantity))))
+                .ToDictionary(x => x.Key, x => x.Rate);
+
+            if (uninvoicedOnly && quantities.Count > 0)
+            {
+                var passIds = passes.Select(p => p.Id).ToList();
+                var passOrder = passes.Select((p, index) => (p.Id, index)).ToDictionary(p => p.Id, p => p.index);
+                var invoices = _context.SaleInvoice.AsNoTracking().Where(s => !s.IsCancelled && s.SaleId != saleId && s.IsInward == inward);
+                var primary = invoices.Where(s => s.GatePassId.HasValue && passIds.Contains(s.GatePassId.Value))
+                    .Select(s => new { s.SaleId, PassId = s.GatePassId!.Value });
+                var linked = from link in _context.SaleInvoiceGatePasses
+                             join invoice in invoices on link.SaleId equals invoice.SaleId
+                             where passIds.Contains(link.GatePassId)
+                             select new { link.SaleId, PassId = link.GatePassId };
+                var links = (await primary.Union(linked).ToListAsync()).ToLookup(l => l.SaleId, l => l.PassId);
+                var invoiceIds = links.Select(g => g.Key).ToList();
+                var lines = await (from line in _context.SaleInvoiceBody
+                                   join invoice in invoices on line.SaleId equals invoice.SaleId
+                                   where invoiceIds.Contains(line.SaleId) && line.ItemId != null && line.Quantity > 0
+                                   orderby invoice.SaleDate, line.SaleId, line.Srno
+                                   select new { line.SaleId, ItemId = line.ItemId!.Value, Quantity = line.Quantity!.Value }).ToListAsync();
+                foreach (var line in lines)
+                {
+                    var billed = line.Quantity;
+                    // Older invoices store pass links at header level. Apply billed quantities oldest pass first.
+                    foreach (var passId in links[line.SaleId].OrderBy(id => passOrder[id]))
+                    {
+                        var key = (passId, line.ItemId);
+                        if (!quantities.TryGetValue(key, out var available)) continue;
+                        var used = Math.Min(available, billed);
+                        quantities[key] -= used;
+                        billed -= used;
+                        if (billed == 0) break;
+                    }
+                }
+
+                // Invoices made without a gate pass billed goods too: oldest pass first, only passes dated on or before the invoice, same branch.
+                var (storedId, storedName) = await StoredCustomerAsync(customer, inward);
+                if (storedId != null || storedName != null)
+                {
+                    var unlinked = await (from line in _context.SaleInvoiceBody
+                                          join invoice in invoices on line.SaleId equals invoice.SaleId
+                                          where (storedId != null ? invoice.CustomerID == storedId : invoice.CustomerID == null && invoice.InwardPartyName == storedName)
+                                              && invoice.GatePassId == null && !_context.SaleInvoiceGatePasses.Any(l => l.SaleId == invoice.SaleId)
+                                              && line.ItemId != null && line.Quantity > 0
+                                          orderby invoice.SaleDate, line.SaleId, line.Srno
+                                          select new { invoice.SaleDate, invoice.BranchID, ItemId = line.ItemId!.Value, Quantity = line.Quantity!.Value }).ToListAsync();
+                    foreach (var line in unlinked)
+                    {
+                        var billed = line.Quantity;
+                        foreach (var pass in passes.Where(p => p.BranchId == (line.BranchID ?? 1) && (line.SaleDate == null || p.PassDate.Date <= line.SaleDate.Value.Date)))
+                        {
+                            var key = (pass.Id, line.ItemId);
+                            if (!quantities.TryGetValue(key, out var available) || available <= 0) continue;
+                            var used = Math.Min(available, billed);
+                            quantities[key] -= used;
+                            billed -= used;
+                            if (billed == 0) break;
+                        }
+                    }
+                }
+            }
+
+            var items = passes.Where(p => p.BranchId == branchId && p.PassDate.Date >= start && p.PassDate.Date <= end)
+                .SelectMany(p => p.Lines.Select(l => l.ItemId).Distinct().Select(itemId => new
+                {
+                    itemId, id = p.Id, number = p.PassNumber, branchId = p.BranchId, quantity = quantities[(p.Id, itemId)], price = rates[(p.Id, itemId)]
+                })).Where(l => l.quantity > 0).GroupBy(l => l.itemId)
+                .Select(g => new { itemId = g.Key, quantity = g.Sum(l => l.quantity), value = g.Sum(l => l.quantity * l.price), passes = g.ToList() });
+            return Json(new { success = true, items });
+        }
+
+        // How an invoice for this party is stored (CustomerID, or typed Inward name). Never creates an account.
+        private async Task<(string? Id, string? Name)> StoredCustomerAsync(string customer, bool inward)
+        {
+            if (inward) { var party = await InwardParties.ResolveAsync(_context, customer); return (party.CustomerId, party.CustomerId == null ? party.Name : null); }
+            if (!customer.StartsWith("group:", StringComparison.Ordinal)) return (customer, null);
+            var code = FinishedGoodsCustomers.Prefix + customer[6..];
+            var id = await _context.Parties.AsNoTracking().Where(p => p.PartyCode == code).Select(p => (int?)p.PartyId).FirstOrDefaultAsync();
+            return (id?.ToString(), null);
+        }
+
         // Rules for an invoice made from a gate pass; null when fine. Runs before anything is written.
         private async Task<string?> GatePassErrorAsync(SaleInvoiceViewModel model)
         {
@@ -229,7 +341,7 @@ namespace InventorySystem.Controllers
             if (!validItems.Any())
                 return BadRequest("No valid items provided.");
 
-            // Any sale may take stock below zero (the screen asks the user to confirm), so stock is not pre-validated.
+            // Any sale may take stock below zero, so stock is not pre-validated.
 
             // ── All checks passed — write inside a single transaction ─────────
             try

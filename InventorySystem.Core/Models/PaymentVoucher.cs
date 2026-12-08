@@ -34,6 +34,7 @@ namespace InventorySystem.Core.Models
         public int? SaleId { get; set; }           // Optional: against a sale invoice
         public int? PurchaseReturnId { get; set; } // Optional: against a purchase return
         public int? SaleReturnId { get; set; }     // Optional: against a sale return
+        public int? GatePassId { get; set; }       // Optional: paid on a gate pass
 
         public int? BranchId { get; set; }
 

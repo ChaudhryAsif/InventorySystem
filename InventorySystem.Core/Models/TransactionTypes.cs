@@ -10,8 +10,8 @@ namespace InventorySystem.Core.Models
     {
         public const string PurchaseInvoice = "PurchaseInvoice"; // Credit  (we owe supplier)
         public const string SaleInvoice = "SaleInvoice";     // Debit   (customer owes us)
-        public const string GatePass = "GatePass";           // Debit   (customer owes us for goods sent out)
-        public const string Payment = "Payment";         // Debit   (we paid supplier)
+        public const string GatePass = "GatePass";           // Outward: Debit (customer owes us); Inward: Credit (we owe supplier)
+        public const string Payment = "Payment";         // Debit   (we paid supplier; also paid on an Inward gate pass)
         public const string Receipt = "Receipt";         // Credit  (customer paid us)
         public const string OpeningBalance = "Opening";
         public const string CreditNote = "CreditNote";      // future: supplier returns

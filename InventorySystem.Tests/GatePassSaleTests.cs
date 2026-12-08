@@ -139,6 +139,90 @@ public class GatePassSaleTests
     // ---- Inward invoices: no stock, no accounts, not a sale; the gate pass is optional ----
     private static SaleInvoiceViewModel Inward(int? passId, decimal qty = 40, string customer = "900") { var m = Invoice(passId, qty, customer: customer); m.IsInward = true; return m; }
 
+    [Theory]
+    [InlineData("Outward")]
+    [InlineData("Inward")]
+    public async Task PeriodPickerTotalsPassesAndSubtractsOnlyActiveLinkedInvoiceQuantities(string direction)
+    {
+        var f = await Setup();
+        var start = new DateTime(2026, 12, 1);
+        var before = await AddPass(f.Db, direction, qty: 10);
+        var first = await AddPass(f.Db, direction, qty: 30);
+        var last = await AddPass(f.Db, direction, qty: 40);
+        before.PassDate = start.AddDays(-1);
+        first.PassDate = start;
+        last.PassDate = start.AddDays(1).AddHours(18);
+        (await AddPass(f.Db, direction, cancelled: true)).PassDate = start;
+        (await AddPass(f.Db, direction == "Inward" ? "Outward" : "Inward")).PassDate = start;
+        (await AddPass(f.Db, direction, party: "Dup Name", partyId: 901)).PassDate = start;
+        await f.Db.SaveChangesAsync();
+
+        var controller = AsBoss(f);
+        var invoice = direction == "Inward" ? Inward(before.Id, 25) : Invoice(before.Id, 25);
+        invoice.GatePassIds = [before.Id, first.Id];
+        var saved = await controller.Save(invoice);
+        Assert.True(Ok(saved), Message(saved));
+        var id = (await f.Db.SaleInvoice.SingleAsync()).SaleId;
+
+        async Task<decimal> Quantity(bool remaining, int? editId = null)
+        {
+            var result = await controller.GetGatePassItemQuantities("900", start, start.AddDays(1), direction, remaining, editId);
+            return Data(result).GetProperty("items").EnumerateArray().Single().GetProperty("quantity").GetDecimal();
+        }
+
+        Assert.Equal(70m, await Quantity(false));
+        Assert.Equal(55m, await Quantity(true));
+        Assert.Equal(70m, await Quantity(true, id));
+        Assert.True(Ok(await controller.Delete(id)));
+        Assert.Equal(70m, await Quantity(true));
+    }
+
+    private static async Task<JsonElement> PeriodItem(SaleController c, string direction, DateTime from, DateTime to, bool remaining = true, int? editId = null)
+        => Data(await c.GetGatePassItemQuantities("900", from, to, direction, remaining, editId)).GetProperty("items").EnumerateArray().Single();
+
+    [Fact] public async Task PeriodPicker_PricesFromTheGatePasses_NotTheItemList()
+    {
+        var f = await Setup(); var start = new DateTime(2026, 12, 1);
+        (await AddPass(f.Db, qty: 30, price: 100)).PassDate = start;
+        (await AddPass(f.Db, qty: 10, price: null)).PassDate = start.AddDays(1);   // no price: item sale price 45, as on save
+        await f.Db.SaveChangesAsync();
+        var item = await PeriodItem(AsBoss(f), "Outward", start, start.AddDays(1), remaining: false);
+        Assert.Equal(40m, item.GetProperty("quantity").GetDecimal());
+        Assert.Equal(3450m, item.GetProperty("value").GetDecimal());   // 30 x 100 + 10 x 45
+        Assert.Equal(100m, item.GetProperty("passes")[0].GetProperty("price").GetDecimal());
+    }
+
+    [Theory][InlineData("Outward")][InlineData("Inward")]
+    public async Task PeriodPicker_TakesOffInvoicesWithoutAGatePass_OnlyFromEarlierPasses(string direction)
+    {
+        var f = await Setup(1000); var c = AsBoss(f); var start = new DateTime(2026, 12, 1);
+        (await AddPass(f.Db, direction, qty: 30, price: 50)).PassDate = start;
+        (await AddPass(f.Db, direction, qty: 40, price: 60)).PassDate = start.AddDays(2);
+        await f.Db.SaveChangesAsync();
+        async Task<int> Bill(DateTime date, decimal qty)
+        {
+            var m = direction == "Inward" ? Inward(null, qty) : Invoice(null, qty); m.SaleDate = date;
+            var r = await c.Save(m); Assert.True(Ok(r), Message(r));
+            return await f.Db.SaleInvoice.MaxAsync(s => s.SaleId);
+        }
+        await Bill(start.AddDays(-5), 25);   // before any pass: uses nothing
+        Assert.Equal(70m, (await PeriodItem(c, direction, start, start.AddDays(2))).GetProperty("quantity").GetDecimal());
+        var mid = await Bill(start.AddDays(1), 50);   // only the first pass is dated before it
+        var item = await PeriodItem(c, direction, start, start.AddDays(2));
+        Assert.Equal(40m, item.GetProperty("quantity").GetDecimal()); Assert.Equal(2400m, item.GetProperty("value").GetDecimal());
+        await Bill(start.AddDays(3), 15);
+        Assert.Equal(25m, (await PeriodItem(c, direction, start, start.AddDays(2))).GetProperty("quantity").GetDecimal());
+        Assert.Equal(55m, (await PeriodItem(c, direction, start, start.AddDays(2), editId: mid)).GetProperty("quantity").GetDecimal());   // editing that invoice: its own quantity is not taken off
+        Assert.Equal(70m, (await PeriodItem(c, direction, start, start.AddDays(2), remaining: false)).GetProperty("quantity").GetDecimal());
+    }
+
+    [Fact] public void PeriodPicker_DefaultsToUninvoicedQuantities()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory); while (dir != null && !File.Exists(Path.Combine(dir.FullName, "InventorySystem", "Views", "Sale", "Index.cshtml"))) dir = dir.Parent;
+        var view = File.ReadAllText(Path.Combine(dir!.FullName, "InventorySystem", "Views", "Sale", "Index.cshtml"));
+        Assert.True(view.IndexOf("value=\"uninvoiced\"") < view.IndexOf("value=\"all\">All gate pass"));
+    }
+
     private static async Task AddInwardParties(ApplicationDbContext db)
     {
         db.Parties.Add(new Party { PartyId = 950, PartyName = "Reel Supplier", PartyType = "supplier", Status = "active" });

@@ -165,14 +165,6 @@ textarea.form-control {
         background: #fff3cd;
     }
 
-    /* Available-stock cell — subtle blue tint to stand out without breaking theme */
-    .table-input.stock-avail {
-        background: #e8f4f8;
-        color: #1e4159;
-        font-weight: 600;
-        text-align: center;
-    }
-
 .add-row-btn {
     background: var(--secondary-color);
     color: white;
@@ -600,6 +592,12 @@ textarea.form-control {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr);
     gap: 1rem;
     margin-bottom: 1.5rem;
+}
+
+#itemQuantityFilters label > .item-filter-select {
+    display: block;
+    width: 100%;
+    margin-top: .35rem;
 }
 
 .item-search-input,
